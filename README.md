@@ -30,6 +30,8 @@ The plugin keeps each team's relationships in its roster and gives every member 
 | `team_start`, `team_restart`, `team_retire` | coordinator | start, restart (stop, then resume with its name) and retire workers |
 | `team_promote` | coordinator | hands the role to a worker, with a handover of the roster, plan, decisions and messages |
 
+**Channels.** Every team has `#team`. Any member can `channel_create` a side channel for related work and `channel_add` teammates, who are told its description and how many earlier posts it has; `channel_leave` leaves one, and only the coordinator can `channel_archive`. Every coordinator on the machine is in `#coordinators`, for cross-team issues; workers reach other teams through their coordinator. A `channel_post` is kept in the channel and pushed to every other member. The Roster pane has a tab per channel and one for direct messages, and you can post to a channel from it.
+
 Each member's system prompt names its team, role and tools. Workers can't start, stop or remove sessions, run `gh stack`, or push any branch but their own. Messages stay under 500 characters.
 - `/roster` opens the Roster pane: in a coordinator session, its own workers; elsewhere, every open coordinator. It refreshes every 15 seconds.
 - In the agent view (`claude agents`), a coordinator is tinted purple (the plugin runs `/color` in it), and `n:<coordinator slug>` lists its workers: each brief opens with `coordinator: <slug>`. Pin the coordinator with `Ctrl+T` to keep it at the top.
