@@ -41,6 +41,12 @@ const AGENTS = [
   { id: 'b0b0b0b0', sessionId: LEDGER, name: 'ENG-1405 ledger', kind: 'background', pid: null, state: 'working' },
 ]
 
+/** Sessions `claude agents --json --all` adds: a team worker's old stopped one, and another effort's. */
+const OLD = [
+  { id: 'deadbeef', sessionId: 'deadbeef-6666-4000-8000-000000000000', name: 'ENG-1401 refunds', kind: 'background', pid: null, state: 'stopped' },
+  { id: 'feedface', sessionId: 'feedface-7777-4000-8000-000000000000', name: 'someone else', kind: 'background', pid: null, state: 'stopped' },
+]
+
 /** What GitHub answers for the team's PRs: refunds' first PR merged, receipts stacked on refunds. */
 const GH = {
   p410: { number: 410, state: 'MERGED', title: 'feat(ENG-1401): refunds groundwork', baseRefName: 'main', headRefName: 'feat/refunds-groundwork' },
@@ -95,19 +101,25 @@ function engine(on: On, own: string) {
   })
   const argvs: string[][] = []
   const stopped = new Set<string>()
+  const removedIds = new Set<string>()
   on('process.run', (_, e) => {
     const argv = [...e.argv]
     argvs.push(argv)
     if (argv[1] === 'stop' && argv[2]) stopped.add(argv[2])
     const listed = AGENTS.filter(a => !stopped.has(a.id ?? a.sessionId.slice(0, 8)))
+    // Like the CLI: resuming a session that was stopped continues it under a new id.
+    const resumed = argv[2] === '--resume' && stopped.has(argv[3]?.slice(0, 8) ?? '') ? 'c0c0c0c0' : argv[3]?.slice(0, 8)
+    // --all also lists sessions that stopped: the team's old ones, and a stranger's.
+    const all = [...listed, ...OLD.filter(o => !removedIds.has(o.id))]
+    if (argv[1] === 'rm' && argv[2]) removedIds.add(argv[2])
     const stdout =
       argv[1] === '--bg'
-        ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}`
-        : argv[0] === 'sh'
+        ? `backgrounded · ${resumed ?? '00000000'}`
+        : argv[0] === 'sh' || argv[1] === 'rm'
           ? ''
           : argv[0] === 'gh'
             ? JSON.stringify({ data: { repository: GH } })
-            : JSON.stringify(listed)
+            : JSON.stringify(argv.includes('--all') ? all : listed)
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('clock.now', () => ({ value: (now += 1000) }))
@@ -251,9 +263,21 @@ test('team_restart stops a live worker, waits outside the hook, then resumes it'
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const restarted = await $.tool.call({ tool: 'mcp__coordinator__team_restart', member: 'refunds', prompt: 'Pick up #412.' })
-  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1401 refunds as 08e480c2')
-  const order = fake.argvs.map(a => a.slice(0, 2).join(' ')).filter(c => ['claude stop', 'sh -c', 'claude --bg'].includes(c))
-  expect(order).toEqual(['claude stop', 'sh -c', 'claude --bg'])
+  // The CLI continues a stopped session under a new id; the old one is removed.
+  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1401 refunds as c0c0c0c0; removed its old session 08e480c2')
+  const order = fake.argvs.map(a => a.slice(0, 2).join(' ')).filter(c => ['claude stop', 'sh -c', 'claude --bg', 'claude rm'].includes(c))
+  expect(order).toEqual(['claude stop', 'sh -c', 'claude --bg', 'claude rm'])
+  expect(fake.argvs.find(a => a[1] === 'rm')?.[2]).toBe('08e480c2')
+  expect(fake.roster().workers.find(w => w.name === 'ENG-1401 refunds')?.id).toBe('c0c0c0c0')
+})
+
+test("team_cleanup removes the team's stopped sessions the roster no longer names, and nothing else", async ($, on) => {
+  const fake = engine(on, COORDINATOR)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const cleaned = await $.tool.call({ tool: 'mcp__coordinator__team_cleanup' })
+  expect(JSON.stringify(cleaned)).toContain('removed deadbeef (ENG-1401 refunds)')
+  expect(fake.argvs.filter(a => a[1] === 'rm').map(a => a[2])).toEqual(['deadbeef'])
 })
 
 test('team_promote hands the coordinator role to a worker', async ($, on) => {
