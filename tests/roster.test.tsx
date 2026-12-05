@@ -171,8 +171,8 @@ test('team_promote hands the coordinator role to a worker', async ($, on) => {
   expect(fake.sent[0]?.text).toContain('You are now the coordinator')
 })
 
-test('a coordinator that hands over closes the pane it opened', async ($, on) => {
-  engine(on, COORDINATOR)
+test('a coordinator that hands over closes the pane it opened and drops its tint', async ($, on) => {
+  const fake = engine(on, COORDINATOR)
   const closed: string[] = []
   on('ui.close', (_, e) => {
     closed.push(e.id)
@@ -184,4 +184,9 @@ test('a coordinator that hands over closes the pane it opened', async ($, on) =>
   // The next poll sees the role gone; /roster's refresh runs the same poll, but marks the pane as asked for.
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(closed).toEqual(['coordinator-roster'])
+  // It also takes back the purple it gave itself.
+  expect(fake.ran).toEqual([
+    { command: 'color', args: 'purple' },
+    { command: 'color', args: 'default' },
+  ])
 })
