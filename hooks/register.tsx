@@ -4,7 +4,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { PrInfo, Roster, RosterView, RosterWorker } from '../types'
 import { prKey, prsOf, repoOf, stackLines } from './prs'
 import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
-import { coordinatorsDir, poll, seen } from './store'
+import { conversations, localTime, shortName } from './dms'
+import { poll, seen } from './store'
 import { registerTeam, registerTools } from './tools'
 
 const PANE = 'coordinator-roster'
@@ -22,6 +23,8 @@ const PR_STYLE: Record<PrInfo['state'], { color?: string; dimColor?: boolean; st
   CLOSED: { color: 'red', dimColor: true, strikethrough: true },
 }
 const tab = atom({ plugin: 'coordinator', key: 'tab' } as const, 'roster', { shape: 'tab-1' })
+/** The conversation open in the DMs tab, or '' for the list. */
+const dmThread = atom({ plugin: 'coordinator', key: 'dmThread' } as const, '', { shape: 'dm-1' })
 const posted = atom({ plugin: 'coordinator', key: 'posted' } as const, 0, { shape: 'posted-1' })
 
 /** What the person's posts from the pane are signed with. */
@@ -41,22 +44,6 @@ async function humanPost($: EngineInterface, roster: Roster | undefined, channel
   await update($, posted, n => n + 1)
 }
 
-/** A team's direct messages, latest last, one line each. */
-async function readDms($: EngineInterface, slug: string, limit: number): Promise<string[]> {
-  const dir = `${await coordinatorsDir($)}/${slug}/dms`
-  if (!slug || !(await $.fs.exists(dir))) return []
-  const names = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name).sort().slice(-limit)
-  const lines: string[] = []
-  for (const name of names) {
-    try {
-      const m = JSON.parse(await $.fs.read(`${dir}/${name}`)) as { at: string; from: string; to: string; text: string }
-      lines.push(`${m.at.slice(11, 16)} ${m.from} → ${m.to}: ${m.text}`)
-    } catch {
-      // A message mid-write: skip it.
-    }
-  }
-  return lines
-}
 
 /** The tint `/color` gives a coordinator, so it stands out in the agent view. */
 const COORDINATOR_COLOR = 'purple'
@@ -191,8 +178,47 @@ export const register: Register = on => {
       </Box>
     )
 
+    if (current === 'dms' && focus) {
+      const convs = await conversations($, focus)
+      const thread = await read($, dmThread)
+      const open = convs.find(c => c.key === thread)
+      if (!open) {
+        // The conversations, latest first: who, how many messages, and when the last one came.
+        return (
+          <Box flexDirection="column">
+            {tabBar}
+            {convs.length === 0 && <Text dimColor>No direct messages yet.</Text>}
+            {convs.map(c => (
+              <Button key={`dm-${c.key}`} plain onPress={() => void update($, dmThread, () => c.key)}>
+                {c.a} ↔ {c.b}
+                <Text dimColor>
+                  {'  '}
+                  {c.messages.length} · {localTime(c.messages.at(-1)?.at ?? '')}
+                </Text>
+              </Button>
+            ))}
+          </Box>
+        )
+      }
+      // One conversation, as a chat: local time, the sender's short name, the message.
+      return (
+        <Box flexDirection="column">
+          {tabBar}
+          <Button key="dm-back" plain dimColor onPress={() => void update($, dmThread, () => '')}>
+            ← {open.a} ↔ {open.b}
+          </Button>
+          {open.messages.slice(-rows).map((m, i) => (
+            <Text key={`m${i}`} wrap="wrap">
+              <Text dimColor>{localTime(m.at)} </Text>
+              <Text bold>{shortName(focus, m.from)}</Text>: {m.text}
+            </Text>
+          ))}
+        </Box>
+      )
+    }
+
     if (current !== 'roster') {
-      const lines = current === 'dms' ? await readDms($, focus?.slug ?? '', rows) : (await readPosts($, focus?.slug, current, rows)).posts.map(p => `${p.at.slice(11, 16)} ${p.from}: ${p.text}`)
+      const lines = (await readPosts($, focus?.slug, current, rows)).posts.map(p => `${localTime(p.at)} ${focus ? shortName(focus, p.from) : p.from}: ${p.text}`)
       return (
         <Box flexDirection="column">
           {tabBar}

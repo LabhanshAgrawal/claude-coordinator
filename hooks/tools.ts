@@ -226,14 +226,14 @@ function findWorker(roster: Roster, ref: string): RosterWorker | string {
   return roster.workers.find(w => w.name === hit.name) ?? `No worker named ${hit.name}.`
 }
 
-async function send($: EngineInterface, me: Me, to: string, text: string): Promise<string> {
+async function send($: EngineInterface, me: Me, to: string, text: string, kind: 'dm' | 'report' = 'dm'): Promise<string> {
   const hit = resolve(me.roster, to, seen.live)
   if ('error' in hit) return hit.error
   if (!hit.sessionId) return `${hit.name} has no live session to message; the coordinator can team_restart it.`
   if (hit.sessionId === seen.own) return 'That is you.'
   const sent = await $.session.send({ to: { sessionId: hit.sessionId }, text: `[${me.roster.slug}] ${me.name}: ${text}` })
   if (!sent.isDelivered) return `Not delivered to ${hit.name}: ${sent.reason}`
-  await logMessage($, me.roster.slug, { from: me.name, to: hit.name, text }).catch(() => undefined)
+  await logMessage($, me.roster.slug, { from: me.name, to: hit.name, text, kind }).catch(() => undefined)
   return `Sent to ${hit.name}.`
 }
 
@@ -436,7 +436,7 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
   })
   if (typeof changed === 'string') return no(changed)
   const line = `${status}: ${note}${evidence ? ` (evidence: ${evidence})` : ''}`
-  const sent = await send($, me, 'coordinator', line)
+  const sent = await send($, me, 'coordinator', line, 'report')
   return ok(`Recorded ${status}. ${sent}`)
 }
 
