@@ -127,7 +127,8 @@ const SPECS = [
   },
 ]
 
-const ok = (text: string) => ({ result: { text }, content: [{ type: 'text' as const, text }] })
+// A registered tool's result is checked against an MCP tool's output shape: plain text passes.
+const ok = (text: string) => ({ result: text })
 const no = (text: string) => ({ deny: text })
 
 /** Whether a role is offered a tool. */
@@ -178,6 +179,11 @@ async function waitGone($: EngineInterface, id: string): Promise<boolean> {
 
 const STATUS = { working: 'running', blocked: 'blocked', done: 'done' } as const
 
+/** The role the system prompt last carried, and the role a prompt's context last told. */
+let composedRole = ''
+let toldRole = ''
+const roleKey = (me: Me) => `${me.roster.slug}:${me.role}:${me.name}`
+
 export function registerTeam(on: On): void {
   // Each role sees its tools only; a call re-checks the role.
   on('tool.offer', async ($, e, next) => {
@@ -188,10 +194,13 @@ export function registerTeam(on: On): void {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     if (!seen.me) return composed
+    composedRole = roleKey(seen.me)
     return { sections: [...composed.sections, { id: 'coordinator:team', text: promptSection(seen.me), scope: 'session' as const }] }
   })
 
   // A worker's first prompt names its team and its name: tie the session to the roster before the first request.
+  // The role line also rides on the first prompt after a role change, where a plugin ahead of this one
+  // passes prompt.compose on without it.
   on('prompt.submit', async ($, e, next) => {
     const claim = parseHeader(e.text)
     if (claim && seen.own && seen.me?.name !== claim.name) {
@@ -205,7 +214,10 @@ export function registerTeam(on: On): void {
       }).catch(() => undefined)
       await $.ui.invalidate('tool.offer')
     }
-    return next(e)
+    const me = seen.me
+    if (!me || e.command || roleKey(me) === composedRole || roleKey(me) === toldRole) return next(e)
+    toldRole = roleKey(me)
+    return next({ ...e, context: [...(e.context ?? []), promptSection(me)] })
   })
 
   on('tool.call', { tool: 'Bash' }, ($, e, next) => {
