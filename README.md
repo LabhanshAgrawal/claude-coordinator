@@ -27,7 +27,7 @@ The plugin keeps each team's relationships in its roster and gives every member 
 | `team_message` | everyone | a short message to "coordinator" or a teammate, routed by the roster at send time |
 | `team_report` | workers | working, blocked or done, recorded in the roster and sent to the coordinator |
 | `team_note` | coordinator | the plan note, and decisions for you |
-| `team_start`, `team_restart`, `team_retire` | coordinator | start, restart (stop, then resume with its name) and retire workers |
+| `team_start`, `team_restart`, `team_retire` | coordinator | start, restart (respawn under the same id) and retire workers |
 | `team_promote` | coordinator | hands the role to a worker, with a handover of the roster, plan, decisions and messages |
 
 **Channels.** Every team has `#team`. Any member can `channel_create` a side channel for related work and `channel_add` teammates, who are told its description and how many earlier posts it has; `channel_leave` leaves one, and only the coordinator can `channel_archive`. Every coordinator on the machine is in `#coordinators`, for cross-team issues; workers reach other teams through their coordinator. A `channel_post` is kept in the channel and pushed to every other member. The Roster pane has a tab per channel and one for direct messages, and you can post to a channel from it.

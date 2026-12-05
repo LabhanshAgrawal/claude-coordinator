@@ -106,7 +106,7 @@ const SPECS = [
   },
   {
     name: 'team_restart',
-    description: 'Coordinator only. Restarts a worker with its conversation: stops it if running, waits, then resumes it under its name with your prompt (say where to pick up and to re-arm its watches).',
+    description: 'Coordinator only. Restarts a worker with its conversation, under the same id, and sends it your prompt (say where to pick up and to re-arm its watches).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -250,6 +250,9 @@ async function run($: EngineInterface, argv: string[], cwd?: string) {
  */
 // A listed session with no process is a stale entry, and counts as gone.
 const WAIT_GONE = 'for i in $(seq 10); do claude agents --json | jq -e --arg id "$1" \'any(.[]; .id == $id and .pid != null)\' >/dev/null || exit 0; sleep 2; done; exit 1'
+
+/** Waits until a respawned session has a process again, so a message reaches it. */
+const WAIT_LIVE = 'for i in $(seq 10); do claude agents --json | jq -e --arg id "$1" \'any(.[]; .id == $id and .pid != null)\' >/dev/null && exit 0; sleep 2; done; exit 1'
 
 async function waitGone($: EngineInterface, id: string): Promise<boolean> {
   const { exitCode } = await $.process.run(['sh', '-c', WAIT_GONE, 'sh', id], { timeoutMs: 30_000 })
@@ -491,6 +494,23 @@ async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer
   const short = i.session ? String(i.session).slice(0, 8) : w.id
   const sessionId = (i.session && String(i.session).length > 8 ? String(i.session) : undefined) ?? (i.session ? undefined : w.sessionId) ?? fullId(short, seen.live) ?? (await findSessionId($, short))
   if (!sessionId) return no(`No session or transcript found for ${w.name} (${short}).`)
+  const prompt = `${header(me.roster.slug, w.name)}\n\n${String(i.prompt)}`
+  // `claude respawn` restarts a session, running or stopped, under the same id: no second
+  // entry is left behind, and the session keeps its worktree.
+  const respawned = await run($, ['claude', 'respawn', short])
+  if (respawned.exitCode === 0) {
+    await $.process.run(['sh', '-c', WAIT_LIVE, 'sh', short], { timeoutMs: 30_000 })
+    await changeRoster($, me.roster.slug, r => {
+      const x = r.workers.find(y => y.name === w.name)
+      if (x) Object.assign(x, { id: short, sessionId, status: 'running' })
+      return r
+    })
+    const sent = await $.session.send({ to: { sessionId }, text: prompt })
+    return sent.isDelivered
+      ? ok(`Restarted ${w.name} as ${short}.`)
+      : no(`Respawned ${w.name} (${short}), but the prompt was not delivered: ${sent.reason}. Send it with team_message.`)
+  }
+  // A session the CLI no longer lists can't be respawned: resume it from its transcript.
   // Stop it whether or not it looks live: `claude agents` can keep listing a killed session, and
   // stopping one that ended is harmless. Then wait a little, and resume either way: a session
   // still listed is continued under a new id, and its old entry is removed below.

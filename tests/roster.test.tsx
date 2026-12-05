@@ -43,6 +43,8 @@ const AGENTS = [
 
 /** The exit code of the plugin's wait-until-stopped script: 1 when the session never leaves the list. */
 let WAIT_EXIT = 0
+/** Set when `claude respawn` should fail, as for a session the CLI dropped. */
+let RESPAWN_FAILS = false
 
 /** Sessions `claude agents --json --all` adds: a team worker's old stopped one, and another effort's. */
 const OLD = [
@@ -115,6 +117,11 @@ function engine(on: On, own: string) {
     // --all also lists sessions that stopped: the team's old ones, and a stranger's.
     const all = [...listed, ...OLD.filter(o => !removedIds.has(o.id))]
     if (argv[1] === 'rm' && argv[2]) removedIds.add(argv[2])
+    // Like the CLI: only a session it lists can be respawned.
+    if (argv[1] === 'respawn') {
+      const known = !RESPAWN_FAILS && all.some(a => (a.id ?? a.sessionId.slice(0, 8)) === argv[2])
+      return { value: { exitCode: known ? 0 : 1, stdout: known ? `restarted ${argv[2]}` : '', stderr: known ? '' : `no session ${argv[2]}`, isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const stdout =
       argv[1] === '--bg'
         ? `backgrounded · ${resumed ?? '00000000'}`
@@ -247,7 +254,7 @@ test('the role line rides on the next prompt when the system prompt did not carr
   expect(contexts[1]?.join('\n') ?? '').not.toContain('a worker on the team')
 })
 
-test('team_restart resumes a worker whose session ended, from its transcript', async ($, on) => {
+test('team_restart resumes a worker from its transcript when it cannot be respawned', async ($, on) => {
   ROSTER.workers.push({ name: 'ENG-1405 ledger', id: 'b0b0b0b0', status: 'running', cwd: '/code' } as (typeof ROSTER.workers)[number])
   const fake = engine(on, COORDINATOR)
   ROSTER.workers.pop()
@@ -255,8 +262,10 @@ test('team_restart resumes a worker whose session ended, from its transcript', a
 
   // `claude agents` may keep listing the killed session as live, so the wait never sees it go.
   WAIT_EXIT = 1
+  RESPAWN_FAILS = true
   const restarted = await $.tool.call({ tool: 'mcp__coordinator__team_restart', member: 'ledger', prompt: 'Pick up #415.' })
   WAIT_EXIT = 0
+  RESPAWN_FAILS = false
   // It resumes anyway, from the transcript's full id; the CLI continues it under a new id, and the old entry goes.
   const resume = fake.argvs.find(a => a[1] === '--bg')
   expect(resume?.slice(0, 6)).toEqual(['claude', '--bg', '--resume', LEDGER, '-n', 'ENG-1405 ledger'])
@@ -264,17 +273,17 @@ test('team_restart resumes a worker whose session ended, from its transcript', a
   expect(fake.roster().workers.find(w => w.name === 'ENG-1405 ledger')?.id).toBe('c0c0c0c0')
 })
 
-test('team_restart stops a live worker, waits outside the hook, then resumes it', async ($, on) => {
+test('team_restart respawns a listed worker under the same id, then sends it the prompt', async ($, on) => {
   const fake = engine(on, COORDINATOR)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const restarted = await $.tool.call({ tool: 'mcp__coordinator__team_restart', member: 'refunds', prompt: 'Pick up #412.' })
-  // The CLI continues a stopped session under a new id; the old one is removed.
-  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1401 refunds as c0c0c0c0; removed its old session 08e480c2')
-  const order = fake.argvs.map(a => a.slice(0, 2).join(' ')).filter(c => ['claude stop', 'sh -c', 'claude --bg', 'claude rm'].includes(c))
-  expect(order).toEqual(['claude stop', 'sh -c', 'claude --bg', 'claude rm'])
-  expect(fake.argvs.find(a => a[1] === 'rm')?.[2]).toBe('08e480c2')
-  expect(fake.roster().workers.find(w => w.name === 'ENG-1401 refunds')?.id).toBe('c0c0c0c0')
+  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1401 refunds as 08e480c2.')
+  const order = fake.argvs.map(a => a.slice(0, 2).join(' ')).filter(c => ['claude stop', 'claude respawn', 'sh -c', 'claude --bg', 'claude rm'].includes(c))
+  // No stop, resume or rm: nothing is left behind.
+  expect(order).toEqual(['claude respawn', 'sh -c'])
+  expect(fake.sent.at(-1)?.text).toContain('Pick up #412.')
+  expect(fake.roster().workers.find(w => w.name === 'ENG-1401 refunds')?.id).toBe('08e480c2')
 })
 
 test("team_cleanup removes the team's stopped sessions the roster no longer names, and nothing else", async ($, on) => {
