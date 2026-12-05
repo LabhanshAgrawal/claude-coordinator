@@ -1,0 +1,427 @@
+// The team tools, who is offered them, and the guard on what a worker runs.
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { Roster, RosterWorker } from '../types'
+import { changeRoster, coordinatorsDir, logMessage, poll, seen } from './store'
+import {
+  MAX_MESSAGE,
+  fullId,
+  handover,
+  header,
+  isSession,
+  listLines,
+  parseBgId,
+  parseHeader,
+  promptSection,
+  resolve,
+  workerGuard,
+  type Me,
+} from './team'
+
+type On = Parameters<Register>[0]
+
+const PREFIX = 'mcp__coordinator__'
+const MEMBER_TOOLS = ['team_list', 'team_message'] as const
+const WORKER_TOOLS = ['team_report'] as const
+const COORDINATOR_TOOLS = ['team_note', 'team_start', 'team_restart', 'team_retire', 'team_promote'] as const
+
+const str = (description: string) => ({ type: 'string', description })
+
+const SPECS = [
+  {
+    name: 'team_create',
+    description: 'Creates a team with this session as its coordinator, once the user approved the roster: writes its roster file. Then add workers with team_start.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: str("The team's name: this session's name"), goal: str('One line'), source: str('Link to the planning map, project or issue list') },
+      required: ['name', 'goal'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_list',
+    description: "Lists your team: its coordinator, each worker's unit, branch, PR, roster status and live state, and the decisions waiting on the user.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    isReadOnly: true as const,
+  },
+  {
+    name: 'team_message',
+    description: `Sends a short message to your coordinator ("coordinator") or a teammate (name, id, or a word of its unit). One fact or one ask, under ${MAX_MESSAGE} characters; link details.`,
+    inputSchema: {
+      type: 'object',
+      properties: { to: str('"coordinator", or a teammate'), text: str(`The message, under ${MAX_MESSAGE} characters`) },
+      required: ['to', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_report',
+    description: 'Reports your status to your coordinator and records it in the roster: working, blocked (say on what), or done (give the evidence your done criterion asks).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['working', 'blocked', 'done'] },
+        note: str('One short line'),
+        evidence: str('For done: links or facts that show it'),
+        pr: { type: 'number', description: 'Your PR number, once opened' },
+        branch: str('Your branch'),
+        head: str('Your branch head after a push'),
+      },
+      required: ['status', 'note'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_note',
+    description: "Coordinator only. Sets the team's plan note, records a decision only the user can make, or resolves one by id.",
+    inputSchema: {
+      type: 'object',
+      properties: { plan: str('The short plan a successor would need'), decide: str('A decision for the user'), resolve: str('The id of a decision now settled') },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_start',
+    description: 'Coordinator only. Starts a worker: adds it to the roster, then starts a background session with your brief, tied to the team.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: str('Worker name: "<coordinator name>: <unit>"'),
+        brief: str("The worker's whole context: unit, link, skill, done criterion, standing rules"),
+        cwd: str('Absolute directory to start it in'),
+        unit: str('Unit title'),
+        url: str('Unit link'),
+        type: str('wayfinder, pr, investigation or stack'),
+        mode: str('AFK or HITL'),
+        branch: str('Its branch, if known'),
+        base: str('Its base: the trunk, or the branch it stacks on'),
+      },
+      required: ['name', 'brief', 'cwd'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_restart',
+    description: 'Coordinator only. Restarts a worker with its conversation: stops it if running, waits, then resumes it under its name with your prompt (say where to pick up and to re-arm its watches).',
+    inputSchema: {
+      type: 'object',
+      properties: { member: str('The worker'), prompt: str('Where it picks up') },
+      required: ['member', 'prompt'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'team_retire',
+    description: "Coordinator only. Retires a worker whose done criterion you verified: stops and removes its session. Keeps it if its worktree holds unpushed work.",
+    inputSchema: { type: 'object', properties: { member: str('The worker') }, required: ['member'], additionalProperties: false },
+  },
+  {
+    name: 'team_promote',
+    description: 'Coordinator only. Hands the coordinator role to a worker, which gets a handover summary. You leave the team unless keepAsWorker.',
+    inputSchema: {
+      type: 'object',
+      properties: { member: str('The worker to promote'), keepAsWorker: { type: 'boolean' } },
+      required: ['member'],
+      additionalProperties: false,
+    },
+  },
+]
+
+const ok = (text: string) => ({ result: { text }, content: [{ type: 'text' as const, text }] })
+const no = (text: string) => ({ deny: text })
+
+/** Whether a role is offered a tool. */
+export function offers(me: Me | undefined, tool: string): boolean {
+  if (tool === 'team_create') return !me
+  if (!me) return false
+  if ((MEMBER_TOOLS as readonly string[]).includes(tool)) return true
+  if ((WORKER_TOOLS as readonly string[]).includes(tool)) return me.role === 'worker'
+  if ((COORDINATOR_TOOLS as readonly string[]).includes(tool)) return me.role === 'coordinator'
+  return false
+}
+
+export async function registerTools($: EngineInterface): Promise<void> {
+  for (const spec of SPECS) await $.tool.register({ ...spec, isDeferred: false })
+}
+
+function findWorker(roster: Roster, ref: string): RosterWorker | string {
+  const hit = resolve(roster, ref, seen.live)
+  if ('error' in hit) return hit.error
+  if (hit.role !== 'worker') return 'That is the coordinator.'
+  return roster.workers.find(w => w.name === hit.name) ?? `No worker named ${hit.name}.`
+}
+
+async function send($: EngineInterface, me: Me, to: string, text: string): Promise<string> {
+  const hit = resolve(me.roster, to, seen.live)
+  if ('error' in hit) return hit.error
+  if (hit.sessionId === seen.own) return 'That is you.'
+  const sent = await $.session.send({ to: { sessionId: hit.sessionId }, text: `[${me.roster.slug}] ${me.name}: ${text}` })
+  if (!sent.isDelivered) return `Not delivered to ${hit.name}: ${sent.reason}`
+  await logMessage($, me.roster.slug, { from: me.name, to: hit.name, text }).catch(() => undefined)
+  return `Sent to ${hit.name}.`
+}
+
+async function run($: EngineInterface, argv: string[], cwd?: string) {
+  const { exitCode, stdout, stderr } = await $.process.run(argv, { timeoutMs: 60_000, ...(cwd ? { cwd } : {}) })
+  return { exitCode, out: `${stdout}\n${stderr}`.trim() }
+}
+
+/** Waits until `claude agents --json` no longer lists a session, up to a minute. */
+async function waitGone($: EngineInterface, id: string): Promise<boolean> {
+  for (let i = 0; i < 30; i++) {
+    await poll($)
+    if (seen.live[id] === undefined) return true
+    await $.clock.sleep(2_000)
+  }
+  return false
+}
+
+const STATUS = { working: 'running', blocked: 'blocked', done: 'done' } as const
+
+export function registerTeam(on: On): void {
+  // Each role sees its tools only; a call re-checks the role.
+  on('tool.offer', async ($, e, next) => {
+    if (!e.tool.startsWith(PREFIX)) return next(e)
+    return { isOffered: offers(seen.me, e.tool.slice(PREFIX.length)), breakPromptCache: true }
+  })
+
+  on('prompt.compose', async ($, e, next) => {
+    const composed = await next(e)
+    if (!seen.me) return composed
+    return { sections: [...composed.sections, { id: 'coordinator:team', text: promptSection(seen.me), scope: 'session' as const }] }
+  })
+
+  // A worker's first prompt names its team and its name: tie the session to the roster before the first request.
+  on('prompt.submit', async ($, e, next) => {
+    const claim = parseHeader(e.text)
+    if (claim && seen.own && seen.me?.name !== claim.name) {
+      await changeRoster($, claim.slug, r => {
+        const w = r.workers.find(x => x.name === claim.name)
+        if (!w) return `No member ${claim.name}.`
+        w.sessionId = seen.own
+        w.id = seen.own.slice(0, 8)
+        if (w.status === 'planned') w.status = 'running'
+        return r
+      }).catch(() => undefined)
+      await $.ui.invalidate('tool.offer')
+    }
+    return next(e)
+  })
+
+  on('tool.call', { tool: 'Bash' }, ($, e, next) => {
+    const me = seen.me
+    if (me?.role !== 'worker') return next(e)
+    const why = workerGuard(e.command, me.worker.branch)
+    return why ? { deny: `coordinator: ${why}` } : next(e)
+  })
+
+  on('tool.run', { tool: `${PREFIX}team_create` }, async ($, e) => {
+    if (!offers(seen.me, 'team_create')) return no(`This session already belongs to the team ${seen.me?.roster.slug}.`)
+    return createTeam($, e as unknown as Input)
+  })
+
+  for (const tool of [...MEMBER_TOOLS, ...WORKER_TOOLS, ...COORDINATOR_TOOLS]) {
+    on('tool.run', { tool: `${PREFIX}${tool}` }, async ($, e) => {
+      const me = seen.me
+      if (!offers(me, tool) || !me) return no(`${tool} is not yours: ${me ? `you are this team's ${me.role}` : 'this session is on no team'}.`)
+      return answerTool($, tool, e as unknown as Input, me)
+    })
+  }
+}
+
+type Input = Record<string, unknown>
+type Answer = ReturnType<typeof ok> | ReturnType<typeof no>
+
+/** A team's slug: its name, lowercased and hyphenated. */
+export function slugOf(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+}
+
+async function createTeam($: EngineInterface, i: Input): Promise<Answer> {
+  if (!seen.own) return no('This session has no id to coordinate from.')
+  const name = String(i.name).trim()
+  const slug = slugOf(name)
+  if (!slug) return no('Give the team a name.')
+  const at = new Date(await $.clock.now()).toISOString()
+  const roster = {
+    version: 2,
+    coordinator: { name, sessionId: seen.own, goal: String(i.goal), ...(i.source ? { source: String(i.source) } : {}) },
+    approvedAt: at,
+    closedAt: null,
+    plan: '',
+    decisions: [],
+    workers: [],
+  }
+  const { isSet } = await $.fs.write(`${await coordinatorsDir($)}/${slug}/roster.json`, `${JSON.stringify(roster, null, 2)}\n`, { ifVersion: 0 })
+  if (!isSet) return no(`A team named ${slug} already exists. Pick another name.`)
+  await poll($)
+  await $.ui.invalidate('tool.offer')
+  return ok(`Team ${slug} created; you coordinate it. Start workers with team_start.`)
+}
+
+async function answerTool($: EngineInterface, tool: string, i: Input, me: Me): Promise<Answer> {
+  switch (tool) {
+    case 'team_list':
+      return teamList($, i, me)
+    case 'team_message':
+      return teamMessage($, i, me)
+    case 'team_report':
+      return teamReport($, i, me)
+    case 'team_note':
+      return teamNote($, i, me)
+    case 'team_start':
+      return teamStart($, i, me)
+    case 'team_restart':
+      return teamRestart($, i, me)
+    case 'team_retire':
+      return teamRetire($, i, me)
+    case 'team_promote':
+      return teamPromote($, i, me)
+    default:
+      return no(`Unknown tool ${tool}.`)
+  }
+}
+
+async function teamList(_$: EngineInterface, _i: Input, me: Me): Promise<Answer> {
+  const r = me.roster
+  const decisions = (r.decisions ?? []).map(d => `- [${d.id}] ${d.text}`)
+  return ok(
+    [
+      `Team ${r.coordinator.name} (${r.slug}). You are ${me.role === 'coordinator' ? 'its coordinator' : me.name}.`,
+      `Coordinator: ${r.coordinator.name}`,
+      `Workers:\n${listLines(r, seen.live).join('\n')}`,
+      decisions.length ? `Waiting on the user:\n${decisions.join('\n')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  )
+}
+
+async function teamMessage($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  const text = String(i.text ?? '').trim()
+  if (!text) return no('Say something.')
+  if (text.length > MAX_MESSAGE) return no(`That is ${text.length} characters. Shorten it to under ${MAX_MESSAGE}: one fact or one ask, and link the details.`)
+  const result = await send($, me, String(i.to ?? ''), text)
+  return result.startsWith('Sent') ? ok(result) : no(result)
+}
+
+async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  if (me.role !== 'worker') return no('Only workers report.')
+  const status = String(i.status) as keyof typeof STATUS
+  const note = String(i.note ?? '').trim()
+  const evidence = i.evidence ? String(i.evidence) : undefined
+  if (`${note} ${evidence ?? ''}`.length > MAX_MESSAGE) return no(`Shorten the note and evidence to under ${MAX_MESSAGE} characters; link the rest.`)
+  const changed = await changeRoster($, me.roster.slug, r => {
+    const w = r.workers.find(x => isSession(x, seen.own))
+    if (!w) return 'You are not on this roster.'
+    w.status = STATUS[status] ?? w.status
+    w.note = note
+    if (evidence) w.evidence = evidence
+    if (typeof i.pr === 'number') w.pr = i.pr
+    if (i.branch) w.branch = String(i.branch)
+    if (i.head) w.head = String(i.head)
+    w.sessionId ??= seen.own
+    return r
+  })
+  if (typeof changed === 'string') return no(changed)
+  const line = `${status}: ${note}${evidence ? ` (evidence: ${evidence})` : ''}`
+  const sent = await send($, me, 'coordinator', line)
+  return ok(`Recorded ${status}. ${sent}`)
+}
+
+async function teamNote($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  const at = new Date(await $.clock.now()).toISOString()
+  const changed = await changeRoster($, me.roster.slug, r => {
+    if (i.plan !== undefined) r.plan = String(i.plan)
+    r.decisions ??= []
+    if (i.decide) r.decisions.push({ id: `d${Date.parse(at).toString(36)}`, text: String(i.decide), askedAt: at, askedBy: me.name })
+    if (i.resolve) r.decisions = r.decisions.filter(d => d.id !== String(i.resolve))
+    return r
+  })
+  return typeof changed === 'string' ? no(changed) : ok(`Noted. ${(changed.decisions ?? []).length} decision(s) wait on the user.`)
+}
+
+async function teamStart($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  const name = String(i.name)
+  const cwd = String(i.cwd)
+  if (me.roster.workers.some(w => w.name === name && w.status !== 'retired')) return no(`${name} is already on the roster.`)
+  const planned = await changeRoster($, me.roster.slug, r => {
+    r.workers.push({
+      name,
+      id: '',
+      status: 'planned',
+      cwd,
+      host: 'local',
+      ...(i.unit ? { unit: { title: String(i.unit), ...(i.url ? { url: String(i.url) } : {}) } } : {}),
+      ...(i.type ? { type: String(i.type) } : {}),
+      ...(i.mode ? { mode: String(i.mode) } : {}),
+      ...(i.branch ? { branch: String(i.branch) } : {}),
+      ...(i.base ? { base: String(i.base) } : {}),
+    })
+    return r
+  })
+  if (typeof planned === 'string') return no(planned)
+  const started = await run($, ['claude', '--bg', '-n', name, `${header(me.roster.slug, name)}\n\n${String(i.brief)}`], cwd)
+  const id = parseBgId(started.out)
+  await changeRoster($, me.roster.slug, r => {
+    const w = r.workers.find(x => x.name === name && x.status === 'planned')
+    if (!w) return r
+    if (id) Object.assign(w, { id, status: w.sessionId ? w.status : 'running' })
+    else Object.assign(w, { status: 'failed', note: started.out.slice(0, 200) })
+    return r
+  })
+  return id ? ok(`Started ${name} as ${id}.`) : no(`claude --bg did not start ${name}:\n${started.out}`)
+}
+
+async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  const w = findWorker(me.roster, String(i.member))
+  if (typeof w === 'string') return no(w)
+  const sessionId = w.sessionId ?? fullId(w.id, seen.live)
+  if (!sessionId) return no(`${w.name} has no known session id; it must have run under this plugin once.`)
+  if (seen.live[w.id] !== undefined) {
+    await run($, ['claude', 'stop', w.id])
+    if (!(await waitGone($, w.id))) return no(`${w.name} (${w.id}) is still listed a minute after claude stop; not resuming.`)
+  }
+  const resumed = await run($, ['claude', '--bg', '--resume', sessionId, '-n', w.name, `${header(me.roster.slug, w.name)}\n\n${String(i.prompt)}`], w.cwd)
+  const id = parseBgId(resumed.out)
+  if (!id) return no(`Resume failed:\n${resumed.out}`)
+  await changeRoster($, me.roster.slug, r => {
+    const x = r.workers.find(y => y.name === w.name)
+    if (x) Object.assign(x, { id, status: 'running', ...(id !== w.id ? { sessionId: undefined } : { sessionId }) })
+    return r
+  })
+  return ok(id === w.id ? `Restarted ${w.name} as ${id}.` : `Restarted ${w.name}, but as a copy ${id}; the old session may still run.`)
+}
+
+async function teamRetire($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  const w = findWorker(me.roster, String(i.member))
+  if (typeof w === 'string') return no(w)
+  await run($, ['claude', 'stop', w.id])
+  const removed = await run($, ['claude', 'rm', w.id])
+  const retired = removed.exitCode === 0
+  await changeRoster($, me.roster.slug, r => {
+    const x = r.workers.find(y => y.name === w.name)
+    if (x) Object.assign(x, retired ? { status: 'retired' } : { status: 'done', note: `rm refused: ${removed.out.slice(0, 160)}` })
+    return r
+  })
+  return retired ? ok(`Retired ${w.name}.`) : no(`Stopped ${w.name}, but claude rm refused, so it stays:\n${removed.out}`)
+}
+
+async function teamPromote($: EngineInterface, i: Input, me: Me): Promise<Answer> {
+  const w = findWorker(me.roster, String(i.member))
+  if (typeof w === 'string') return no(w)
+  const sessionId = w.sessionId ?? fullId(w.id, seen.live)
+  if (!sessionId) return no(`${w.name} has no known session id.`)
+  const keep = i.keepAsWorker === true
+  const changed = await changeRoster($, me.roster.slug, r => {
+    const old = r.coordinator
+    r.coordinator = { ...old, name: w.name, sessionId }
+    r.workers = r.workers.filter(x => x.name !== w.name)
+    if (keep) r.workers.push({ name: old.name, id: seen.own.slice(0, 8), sessionId: seen.own, status: 'running', host: 'local' })
+    return r
+  })
+  if (typeof changed === 'string') return no(changed)
+  await $.ui.invalidate('tool.offer')
+  const sent = await $.session.send({ to: { sessionId }, text: handover(changed, seen.live, me.name) })
+  return ok(`${w.name} now coordinates ${changed.slug}${keep ? '; you stay as a worker' : '; you have left the team'}. ${sent.isDelivered ? 'Handover sent.' : `Handover not delivered: ${sent.reason}`}`)
+}

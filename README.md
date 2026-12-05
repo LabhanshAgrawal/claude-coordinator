@@ -14,7 +14,23 @@ Answer `y` to add the marketplace, then pick the user scope.
 
 ## Use
 
-- `/coordinator:coordinate <goal and source>` starts a coordinator in the current session: it names the effort, checks which units are ready, proposes a roster for you to approve once, then starts workers with `claude --bg`, watches them, restacks dependent PRs, and retires finished workers with `claude stop` and `claude rm`.
+- `/coordinator:coordinate <goal and source>` starts a coordinator in the current session: it names the effort, checks which units are ready, proposes a roster for you to approve once, then starts workers, watches them, restacks dependent PRs, and retires finished workers.
+
+## Teams
+
+The plugin keeps each team's relationships in its roster and gives every member tools for them, offered by role:
+
+| Tool | Who | What |
+| --- | --- | --- |
+| `team_create` | a session on no team | makes it the coordinator of a new team |
+| `team_list` | everyone | the team, its workers' state, and decisions waiting on you |
+| `team_message` | everyone | a short message to "coordinator" or a teammate, routed by the roster at send time |
+| `team_report` | workers | working, blocked or done, recorded in the roster and sent to the coordinator |
+| `team_note` | coordinator | the plan note, and decisions for you |
+| `team_start`, `team_restart`, `team_retire` | coordinator | start, restart (stop, then resume with its name) and retire workers |
+| `team_promote` | coordinator | hands the role to a worker, with a handover of the roster, plan, decisions and messages |
+
+Each member's system prompt names its team, role and tools. Workers can't start, stop or remove sessions, run `gh stack`, or push any branch but their own. Messages stay under 500 characters.
 - `/roster` opens the Roster pane: in a coordinator session, its own workers; elsewhere, every open coordinator. It refreshes every 15 seconds.
 - In the agent view (`claude agents`), a coordinator is tinted purple (the plugin runs `/color` in it), and `n:<coordinator slug>` lists its workers: each brief opens with `coordinator: <slug>`. Pin the coordinator with `Ctrl+T` to keep it at the top.
 

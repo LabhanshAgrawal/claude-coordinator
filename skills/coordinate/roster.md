@@ -1,16 +1,16 @@
 # Roster
 
-The roster is the coordinator's record of its workers, and the contract with the plugin's Roster pane (`/roster`), which reads it. One file per coordinator:
+The roster is a team's record of its coordinator and workers, the relationships the plugin routes messages and checks roles by, and what its Roster pane (`/roster`) draws. One file per team:
 
 ```
 ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 ```
 
-`<slug>` is the coordinator's session name, lowercased and hyphenated. Write the whole file at each change (read, modify, write), and keep it valid JSON: the pane skips a file it cannot parse.
+`<slug>` is the team's name, lowercased and hyphenated. Only the plugin's `team_*` tools write it, each change a compare-and-swap so two sessions never clobber each other; read it, never edit it. Messages sent with `team_message` are kept one per file beside it, in `dms/`.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "coordinator": {
     "name": "payments migration",
     "sessionId": "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
@@ -19,30 +19,37 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
   },
   "approvedAt": "2026-12-05T10:12:00Z",
   "closedAt": null,
+  "plan": "Refunds first; receipts stack on it.",
+  "decisions": [
+    { "id": "dmi4x2k", "text": "Approve a $30 CodeRabbit review of #413?", "askedAt": "2026-12-05T12:00:00Z", "askedBy": "payments migration" }
+  ],
   "workers": [
     {
       "name": "payments migration: ENG-1401 refunds",
       "id": "08e480c2",
+      "sessionId": "08e480c2-4b5a-6978-8a9b-0c1d2e3f4a5b",
       "unit": { "title": "ENG-1401 refunds", "url": "https://linear.app/acme/issue/ENG-1401" },
       "type": "stack",
       "mode": "AFK",
-      "skill": "/implement ENG-1401",
       "cwd": "/Users/you/code/web",
+      "host": "local",
       "branch": "feat/refunds",
       "base": "main",
       "head": "b914d069c",
       "pr": 412,
-      "repo": "acme/web",
       "status": "running",
-      "note": "needs re-approval"
+      "note": "CI green, waiting on review",
+      "evidence": ""
     }
   ]
 }
 ```
 
-- `coordinator.sessionId`: `$CLAUDE_CODE_SESSION_ID` in the coordinator's shell. The pane uses it to show this coordinator's roster in its own session, and workers message the coordinator at it.
-- `type`: `wayfinder`, `pr`, `investigation`, or `stack` (a PR in a stack; `base` then names the layer below).
-- `mode`: `AFK` or `HITL`.
-- `id`: what `claude --bg` printed; the key `claude agents --json`, `attach`, `logs`, `stop` and `rm` take. For an interactive session, the first 8 characters of its session id.
-- `status`: `planned` (on the approved roster, not started), `running`, `done` (criterion met, not yet retired), `retired`, or `failed`. Live state (working, blocked, idle) is not stored: the pane and `watch-workers.sh` read it from `claude agents --json`.
-- `branch`, `base`, `head`, `pr`, `repo`, `note`: optional; fill what the unit has.
+- `coordinator.sessionId`: the coordinator's session. `team_promote` replaces it, and "coordinator" in `team_message` resolves to it at send time.
+- `id`: the short id `claude --bg` printed, the first 8 characters of `sessionId`; the key `claude agents --json`, `attach`, `logs`, `stop` and `rm` take. `sessionId` is filled when the worker first runs under the plugin.
+- `type`: `wayfinder`, `pr`, `investigation`, or `stack` (a PR in a stack; `base` then names the layer below). `mode`: `AFK` or `HITL`.
+- `status`: `planned` (on the roster, not started), `running`, `blocked`, `done` (criterion claimed, not yet retired), `retired`, or `failed`. Workers set `running`, `blocked` and `done` with `team_report`. Live state (working, idle, waiting) is not stored: the pane and `watch-workers.sh` read it from `claude agents --json`.
+- `branch`: the one branch the worker may push; the plugin refuses its pushes to any other.
+- `plan` and `decisions`: the coordinator's (`team_note`); what a successor reads on `team_promote`.
+- `host`: only `local` for now.
+- Version 1 rosters (written by hand before 0.4) read the same; the first tool write upgrades them.

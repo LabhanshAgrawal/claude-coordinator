@@ -29,7 +29,7 @@ Issues and code tickets with blocking edges between them. A ticket need not wait
 - **Claim**: the coordinator claims for its worker (assignee, In Progress, `Claimed by <worker name>`); a worker never picks its own ticket.
 - **Stack on the blocker**: branch from the blocker's PR head, open the PR with that branch as its base, and say so in the body: `Stacked on #<pr> (<ticket>). Merge after it.` A second blocker's PR outside that base is `Also needs #<pr>`.
 - **Never** merge a PR, nor close a ticket while any blocker is open: the human closes tickets in dependency order.
-- **Stop** when the ticket needs a blocker's unmade decision or code that is in no PR: comment on the ticket, unassign it, and message the coordinator.
+- **Stop** when the ticket needs a blocker's unmade decision or code that is in no PR: comment on the ticket, unassign it, and `team_report` it blocked.
 - **Coordinator**: knows the edges, so it starts a ticket's worker only once the ticket is takeable, tells each worker which PR to build on, and owns every restack when a lower PR changes or merges ([stacks.md](stacks.md)).
 
 ## Investigation (`investigation`)

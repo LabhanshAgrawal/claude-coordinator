@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Roster, RosterView, RosterWorker } from '../types'
+import { poll, seen } from './store'
+import { registerTeam, registerTools } from './tools'
 
 const PANE = 'coordinator-roster'
 const TITLE = 'Roster'
@@ -11,67 +13,39 @@ const EMPTY: RosterView = { rosters: [], live: {}, ownSessionId: '', updatedAt: 
 // Change the tag when RosterView's fields change: it declines what an earlier version stored.
 const view = atom({ plugin: 'coordinator', key: 'view' } as const, EMPTY, { shape: 'view-1' })
 
-/** Every coordinator's roster.json under <config dir>/coordinators/<slug>/. */
-async function readRosters($: EngineInterface): Promise<Roster[]> {
-  const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${await $.env.get('HOME')}/.claude`
-  const root = `${configDir}/coordinators`
-  if (!(await $.fs.exists(root))) return []
-
-  const rosters: Roster[] = []
-  for (const entry of await $.fs.list(root)) {
-    if (entry.kind !== 'dir') continue
-    const path = `${root}/${entry.name}/roster.json`
-    try {
-      const parsed = JSON.parse(await $.fs.read(path)) as Omit<Roster, 'slug'>
-      if (Array.isArray(parsed.workers) && parsed.coordinator) rosters.push({ ...parsed, slug: entry.name })
-    } catch {
-      // A roster mid-write, or not JSON: skip it until the next poll.
-    }
-  }
-  return rosters
-}
-
-/** Live state per session, keyed by both the short id and the full session id. */
-async function readLive($: EngineInterface): Promise<Record<string, string>> {
-  const { exitCode, stdout } = await $.process.run(['claude', 'agents', '--json'], { timeoutMs: 20_000 })
-  if (exitCode !== 0) throw new Error(`claude agents --json exited ${exitCode}`)
-  const live: Record<string, string> = {}
-  for (const s of JSON.parse(stdout) as Array<Record<string, unknown>>) {
-    // Background sessions report `state`; interactive ones `status`.
-    const state = String(s.state ?? s.status ?? 'unknown')
-    if (typeof s.id === 'string') live[s.id] = state
-    if (typeof s.sessionId === 'string') live[s.sessionId] = state
-  }
-  return live
-}
-
 /** The tint `/color` gives a coordinator, so it stands out in the agent view. */
 const COORDINATOR_COLOR = 'purple'
 let colored = false
+let role = ''
 
 /**
- * Tints this session once it owns an open roster. `$.command.run` queues the
- * command until the session is idle; it rejects while the session is starting,
- * so a rejection clears the flag and the next poll tries again.
+ * Tints this session once it coordinates an open team. `$.command.run` queues
+ * the command until the session is idle; it rejects while the session is
+ * starting, so a rejection clears the flag and the next poll tries again.
  */
-function colorIfCoordinator($: EngineInterface, rosters: Roster[], ownSessionId: string) {
-  if (colored || !ownSessionId) return
-  if (!rosters.some(r => r.coordinator.sessionId === ownSessionId && !r.closedAt)) return
+function colorIfCoordinator($: EngineInterface) {
+  if (colored || seen.me?.role !== 'coordinator') return
   colored = true
   void $.command.run({ command: 'color', args: COORDINATOR_COLOR }).catch(() => {
     colored = false
   })
 }
 
-async function refresh($: EngineInterface, ownSessionId: string) {
+async function refresh($: EngineInterface) {
   try {
-    const [rosters, live] = await Promise.all([readRosters($), readLive($)])
+    await poll($)
     const updatedAt = await $.clock.now()
-    await update($, view, () => ({ rosters, live, ownSessionId, updatedAt, error: '' }))
-    colorIfCoordinator($, rosters, ownSessionId)
+    await update($, view, () => ({ rosters: seen.rosters, live: seen.live, ownSessionId: seen.own, updatedAt, error: '' }))
+    // A new role offers other tools: have the model's tool list asked for again.
+    const now = seen.me ? `${seen.me.roster.slug}:${seen.me.role}` : ''
+    if (now !== role) {
+      role = now
+      await $.ui.invalidate('tool.offer')
+    }
+    colorIfCoordinator($)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    await update($, view, v => ({ ...v, ownSessionId, error: message }))
+    await update($, view, v => ({ ...v, ownSessionId: seen.own, error: message }))
   }
 }
 
@@ -106,25 +80,26 @@ function shown(v: RosterView): Roster[] {
 }
 
 export const register: Register = on => {
+  registerTeam(on)
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await $.command.register({ name: 'roster', description: "Show the coordinator's worker sessions in a pane" })
+    await registerTools($)
 
     const env = await $.process.hookEnv()
-    const ownSessionId = env.CLAUDE_CODE_SESSION_ID ?? ''
-    await refresh($, ownSessionId)
-    $.clock.every(POLL_MS, () => refresh($, ownSessionId))
+    seen.own = env.CLAUDE_CODE_SESSION_ID ?? ''
+    await refresh($)
+    $.clock.every(POLL_MS, () => refresh($))
 
     // A coordinator opens its own roster without being asked.
-    const v = await read($, view)
-    if (v.rosters.some(r => r.coordinator.sessionId === ownSessionId)) void $.ui.open({ id: PANE, title: TITLE })
+    if (seen.me?.role === 'coordinator') void $.ui.open({ id: PANE, title: TITLE })
 
     return started
   })
 
   on('command.run', { command: 'roster' }, async $ => {
-    const env = await $.process.hookEnv()
-    await refresh($, env.CLAUDE_CODE_SESSION_ID ?? '')
+    await refresh($)
     await $.ui.open({ id: PANE, title: TITLE })
     return { text: 'Roster pane opened.' }
   })

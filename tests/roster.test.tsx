@@ -14,57 +14,141 @@ const PANE = {
   },
 } as const
 
+const COORDINATOR = 'c0ffee00-0000-4000-8000-000000000000'
+const REFUNDS = '08e480c2-1111-4000-8000-000000000000'
+const RECEIPTS = '6dea818e-2222-4000-8000-000000000000'
+
 const ROSTER = {
   version: 1,
-  coordinator: { name: 'payments migration', sessionId: 'own-session', goal: 'Move checkout onto the new payments service' },
+  coordinator: { name: 'payments migration', sessionId: COORDINATOR, goal: 'Move checkout onto the new payments service' },
   workers: [
-    { name: 'ENG-1401 refunds', id: '08e480c2', status: 'running', pr: 412, note: 'needs re-approval' },
-    { name: 'ENG-1402 receipts', id: '6dea818e', status: 'running', pr: 413 },
+    { name: 'ENG-1401 refunds', id: '08e480c2', status: 'running', pr: 412, branch: 'feat/refunds', note: 'needs re-approval' },
+    { name: 'ENG-1402 receipts', id: '6dea818e', status: 'running', pr: 413, branch: 'feat/receipts' },
     { name: 'ENG-1403 invoices', id: '7ec42277', status: 'running' },
     { name: 'ENG-1399 webhooks', id: 'aaaaaaaa', status: 'retired' },
   ],
 }
 
 const AGENTS = [
-  { id: '08e480c2', name: 'ENG-1401 refunds', state: 'working' },
-  { id: '6dea818e', name: 'ENG-1402 receipts', state: 'blocked' },
-  // Interactive sessions carry no id, a full sessionId, and `status`.
+  { id: 'c0ffee00', sessionId: COORDINATOR, name: 'payments migration', state: 'working' },
+  { id: '08e480c2', sessionId: REFUNDS, name: 'ENG-1401 refunds', state: 'working' },
+  { id: '6dea818e', sessionId: RECEIPTS, name: 'ENG-1402 receipts', state: 'blocked' },
+  // Interactive sessions report `status`.
   { sessionId: '7ec42277-ab11-5f33-b832-a24fdbd1ab7c', name: 'web-session', status: 'busy' },
 ]
 
-test("a coordinator's pane shows each worker's live state", async ($, on) => {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type On = Parameters<Extract<Parameters<typeof test>[1], (...args: any) => any>>[1]
+
+/** Fakes the engine for a session `own`, with one team on disk; returns what the plugin wrote and sent. */
+function engine(on: On, own: string) {
+  const sent: Array<{ to: unknown; text: string }> = []
+  const ran: Array<{ command: string; args: string }> = []
+  let file = JSON.stringify(ROSTER)
+  let version = 1
   on('command.register', () => ({ value: { command: 'roster' } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__coordinator__${e.name}` } }))
+  on('ui.invalidate', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: 'own-session' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: own } }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('fs.exists', () => ({ value: true }))
   on('fs.list', () => ({ value: [{ name: 'payments-migration', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
-  on('fs.read', () => ({ value: JSON.stringify(ROSTER) }))
+  on('fs.read', () => ({ value: file }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: file.length, mtimeMs: 0, isLink: false, version } }))
+  on('fs.write', (_, e) => {
+    if (!e.path.endsWith('roster.json')) return { value: { isSet: true, version: 1 } }
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
+    file = e.text
+    version++
+    return { value: { isSet: true, version } }
+  })
   on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(AGENTS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('clock.now', () => ({ value: 0 }))
   on('clock.every', () => ({ value: undefined }))
-  const ran: Array<{ command: string; args: string }> = []
   on('command.run', (_, e) => {
     ran.push({ command: e.command, args: e.args })
     return { text: '' }
   })
+  on('session.send', (_, e) => {
+    sent.push({ to: e.to, text: e.text })
+    return { isDelivered: true }
+  })
+  return { sent, ran, roster: () => JSON.parse(file) as typeof ROSTER & { coordinator: { sessionId: string } } }
+}
 
+test("a coordinator's pane shows each worker's live state, aligned", async ($, on) => {
+  const fake = engine(on, COORDINATOR)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   expect((await ui.find({ type: 'Text', text: /^payments migration$/ }))?.text).toBe('payments migration')
-  expect((await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text).toContain('working')
-  // Columns line up: names pad to the longest, so every id starts at the same column.
   const refunds = (await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text ?? ''
   const invoices = (await ui.find({ type: 'Text', text: /ENG-1403 invoices/ }))?.text ?? ''
+  expect(refunds).toContain('working')
   expect(refunds).toContain('ENG-1401 refunds  08e480c2 #412')
   expect(refunds.indexOf('08e480c2')).toBe(invoices.indexOf('7ec42277'))
   expect((await ui.find({ type: 'Text', text: /ENG-1402 receipts/ }))?.text).toContain('blocked')
-  expect((await ui.find({ type: 'Text', text: /ENG-1403 invoices/ }))?.text).toContain('busy')
+  expect(invoices).toContain('busy')
   expect((await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ }))?.text).toContain('retired')
   expect((await ui.find({ type: 'Text', text: /workers ·/ }))?.text).toBe('4 workers · 2 working · 1 need you · 0 gone')
-  // The session owns this roster, so it tints itself once.
-  expect(ran).toEqual([{ command: 'color', args: 'purple' }])
+  // It coordinates this team, so it tints itself once.
+  expect(fake.ran).toEqual([{ command: 'color', args: 'purple' }])
   await ui.unmount()
+})
+
+test('a worker messages its coordinator by role, and long messages are refused', async ($, on) => {
+  const fake = engine(on, REFUNDS)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const sent = await $.tool.call({ tool: 'mcp__coordinator__team_message', to: 'coordinator', text: 'PR #412 is green.' })
+  expect(sent.deny).toBeUndefined()
+  expect(fake.sent).toEqual([{ to: COORDINATOR, text: '[payments-migration] ENG-1401 refunds: PR #412 is green.' }])
+
+  const long = await $.tool.call({ tool: 'mcp__coordinator__team_message', to: 'receipts', text: 'x'.repeat(600) })
+  expect(JSON.stringify(long)).toContain('Shorten it')
+  expect(fake.sent).toHaveLength(1)
+})
+
+test('a worker is refused coordinator tools, other branches and session commands', async ($, on) => {
+  engine(on, REFUNDS)
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect(JSON.stringify(await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'x', brief: 'y', cwd: '/' }))).toContain('not yours')
+  expect((await $.tool.call({ tool: 'Bash', command: 'git push origin feat/receipts' })).deny).toContain('Push only your own branch')
+  expect((await $.tool.call({ tool: 'Bash', command: 'git fetch && claude stop 6dea818e' })).deny).toContain("coordinator's")
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh stack push' })).deny).toContain('restacks')
+  expect((await $.tool.call({ tool: 'Bash', command: 'git push --force-with-lease origin feat/refunds' })).deny).toBeUndefined()
+})
+
+test("a new worker's first prompt ties its session to its roster entry", async ($, on) => {
+  const NEW = '5e55a0e5-3333-4000-8000-000000000000'
+  ROSTER.workers.push({ name: 'ENG-1404 tax', id: '', status: 'planned' } as (typeof ROSTER.workers)[number])
+  const fake = engine(on, NEW)
+  ROSTER.workers.pop()
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  await $.prompt.submit({ text: 'coordinator: payments-migration\nmember: ENG-1404 tax\n\nImplement ENG-1404.', wait: true, origin: { kind: 'composer' } } as Parameters<typeof $.prompt.submit>[0])
+  const tax = fake.roster().workers.find(w => w.name === 'ENG-1404 tax') as { id: string; sessionId?: string; status: string }
+  expect(tax.sessionId).toBe(NEW)
+  expect(tax.id).toBe('5e55a0e5')
+  expect(tax.status).toBe('running')
+})
+
+test('team_promote hands the coordinator role to a worker', async ($, on) => {
+  const fake = engine(on, COORDINATOR)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const promoted = await $.tool.call({ tool: 'mcp__coordinator__team_promote', member: 'refunds' })
+  expect(promoted.deny).toBeUndefined()
+  const roster = fake.roster()
+  expect(roster.coordinator.sessionId).toBe(REFUNDS)
+  expect(roster.coordinator.name).toBe('ENG-1401 refunds')
+  expect(roster.workers.map(w => w.name)).not.toContain('ENG-1401 refunds')
+  expect(roster.workers.map(w => w.name)).not.toContain('payments migration')
+  expect(fake.sent[0]?.to).toBe(REFUNDS)
+  expect(fake.sent[0]?.text).toContain('You are now the coordinator')
 })
