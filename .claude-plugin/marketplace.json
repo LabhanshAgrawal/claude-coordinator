@@ -1,0 +1,12 @@
+{
+  "name": "claude-coordinator",
+  "description": "Coordinate full background Claude Code sessions from one session, with a Roster pane",
+  "owner": { "name": "Labhansh Agrawal" },
+  "plugins": [
+    {
+      "name": "coordinator",
+      "description": "The /coordinator:coordinate skill and the /roster pane",
+      "source": "./"
+    }
+  ]
+}

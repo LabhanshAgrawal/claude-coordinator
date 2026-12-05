@@ -1,0 +1,11 @@
+{
+  "name": "coordinator",
+  "version": "0.1.0",
+  "description": "Run a Claude Code session as a coordinator of full background worker sessions: plan units, start and brief workers, stack dependent PRs, retire workers, and watch them all in a Roster pane",
+  "author": { "name": "Labhansh Agrawal", "url": "https://github.com/LabhanshAgrawal" },
+  "homepage": "https://github.com/LabhanshAgrawal/claude-coordinator",
+  "repository": "https://github.com/LabhanshAgrawal/claude-coordinator",
+  "license": "MIT",
+  "keywords": ["coordinator", "orchestration", "background sessions", "stacked PRs", "roster"],
+  "types": "./types/index.d.ts"
+}
