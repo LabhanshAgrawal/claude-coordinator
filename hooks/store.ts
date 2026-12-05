@@ -107,8 +107,11 @@ export async function findSessionId($: EngineInterface, shortId: string): Promis
   return undefined
 }
 
+/** A message kept in a team's dms/: a direct message, or a worker's status report to its coordinator. */
+export type Logged = { at: string; from: string; to: string; text: string; kind?: 'dm' | 'report' }
+
 /** Keeps one message as its own file, so the log needs no lock. */
-export async function logMessage($: EngineInterface, slug: string, entry: { from: string; to: string; text: string }): Promise<void> {
+export async function logMessage($: EngineInterface, slug: string, entry: Omit<Logged, 'at'>): Promise<void> {
   const at = new Date(await $.clock.now()).toISOString()
   const file = `${await coordinatorsDir($)}/${slug}/dms/${at.replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 8)}.json`
   await $.fs.write(file, JSON.stringify({ at, ...entry }), { ifVersion: 0 })
