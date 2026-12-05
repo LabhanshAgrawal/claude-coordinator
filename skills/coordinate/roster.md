@@ -40,7 +40,7 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 }
 ```
 
-- `coordinator.sessionId`: `$CLAUDE_CODE_SESSION_ID` in the coordinator's shell. The pane uses it to show this coordinator's roster in its own session.
+- `coordinator.sessionId`: `$CLAUDE_CODE_SESSION_ID` in the coordinator's shell. The pane uses it to show this coordinator's roster in its own session, and workers message the coordinator at it.
 - `type`: `wayfinder`, `pr`, `investigation`, or `stack` (a PR in a stack; `base` then names the layer below).
 - `mode`: `AFK` or `HITL`.
 - `id`: what `claude --bg` printed; the key `claude agents --json`, `attach`, `logs`, `stop` and `rm` take. For an interactive session, the first 8 characters of its session id.
