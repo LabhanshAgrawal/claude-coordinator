@@ -28,7 +28,7 @@ export function whoAmI(rosters: Roster[], sessionId: string): Me | undefined {
   return undefined
 }
 
-export type Recipient = { name: string; sessionId: string; role: 'coordinator' | 'worker' }
+export type Recipient = { name: string; sessionId?: string; role: 'coordinator' | 'worker' }
 
 /**
  * Resolves `to` within one team: "coordinator", or a worker by id, exact name,
@@ -48,9 +48,8 @@ export function resolve(roster: Roster, to: string, live: Record<string, string>
   if (loose.length > 1) return { error: `"${to}" matches ${loose.map(w => w.name).join(', ')}. Be more specific.` }
   const [w] = loose
   if (!w) return { error: `No teammate matches "${to}".` }
-  const sessionId = w.sessionId ?? fullId(w.id, live)
-  if (!sessionId) return { error: `${w.name} has no live session to message.` }
-  return { name: w.name, sessionId, role: 'worker' }
+  // A worker whose session ended still resolves: restart and retire need it; messaging checks for a session.
+  return { name: w.name, sessionId: w.sessionId ?? fullId(w.id, live), role: 'worker' }
 }
 
 /** The full session id a short id stands for, from `claude agents --json`'s ids. */
