@@ -85,10 +85,13 @@ function engine(on: On, own: string) {
     return { value: { isSet: true, version: version + 1 } }
   })
   const argvs: string[][] = []
+  const stopped = new Set<string>()
   on('process.run', (_, e) => {
     const argv = [...e.argv]
     argvs.push(argv)
-    const stdout = argv[1] === '--bg' ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}` : JSON.stringify(AGENTS)
+    if (argv[1] === 'stop' && argv[2]) stopped.add(argv[2])
+    const listed = AGENTS.filter(a => !stopped.has(a.id ?? a.sessionId.slice(0, 8)))
+    const stdout = argv[1] === '--bg' ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}` : argv[0] === 'sh' ? '' : JSON.stringify(listed)
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('clock.now', () => ({ value: (now += 1000) }))
@@ -211,6 +214,16 @@ test('team_restart resumes a worker whose session ended, from its transcript', a
   // It was not live, so nothing was stopped.
   expect(fake.argvs.some(a => a[1] === 'stop')).toBe(false)
   expect((fake.roster().workers.find(w => w.name === 'ENG-1405 ledger') as { sessionId?: string }).sessionId).toBe(LEDGER)
+})
+
+test('team_restart stops a live worker, waits outside the hook, then resumes it', async ($, on) => {
+  const fake = engine(on, COORDINATOR)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const restarted = await $.tool.call({ tool: 'mcp__coordinator__team_restart', member: 'refunds', prompt: 'Pick up #412.' })
+  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1401 refunds as 08e480c2')
+  const order = fake.argvs.map(a => a.slice(0, 2).join(' ')).filter(c => ['claude stop', 'sh -c', 'claude --bg'].includes(c))
+  expect(order).toEqual(['claude stop', 'sh -c', 'claude --bg'])
 })
 
 test('team_promote hands the coordinator role to a worker', async ($, on) => {
