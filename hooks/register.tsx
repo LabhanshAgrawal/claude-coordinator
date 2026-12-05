@@ -45,11 +45,30 @@ async function readLive($: EngineInterface): Promise<Record<string, string>> {
   return live
 }
 
+/** The tint `/color` gives a coordinator, so it stands out in the agent view. */
+const COORDINATOR_COLOR = 'purple'
+let colored = false
+
+/**
+ * Tints this session once it owns an open roster. `$.command.run` queues the
+ * command until the session is idle; it rejects while the session is starting,
+ * so a rejection clears the flag and the next poll tries again.
+ */
+function colorIfCoordinator($: EngineInterface, rosters: Roster[], ownSessionId: string) {
+  if (colored || !ownSessionId) return
+  if (!rosters.some(r => r.coordinator.sessionId === ownSessionId && !r.closedAt)) return
+  colored = true
+  void $.command.run({ command: 'color', args: COORDINATOR_COLOR }).catch(() => {
+    colored = false
+  })
+}
+
 async function refresh($: EngineInterface, ownSessionId: string) {
   try {
     const [rosters, live] = await Promise.all([readRosters($), readLive($)])
     const updatedAt = await $.clock.now()
     await update($, view, () => ({ rosters, live, ownSessionId, updatedAt, error: '' }))
+    colorIfCoordinator($, rosters, ownSessionId)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await update($, view, v => ({ ...v, ownSessionId, error: message }))
