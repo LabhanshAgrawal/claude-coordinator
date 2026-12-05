@@ -21,7 +21,7 @@ Put these in every stacked worker's brief:
 
 - Reset to the stacked branch before anything else: `git fetch origin && git reset --hard origin/<branch>`.
 - Never merge the trunk into the branch, and never force-push.
-- Make every change as a fast-forward commit on the branch, push it, and message the coordinator to restack the layers above.
+- Make every change as a fast-forward commit on the branch, push it, and `team_report` the new head so the coordinator restacks the layers above.
 
 ## Restack
 
