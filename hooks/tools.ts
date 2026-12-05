@@ -25,7 +25,7 @@ type On = Parameters<Register>[0]
 const PREFIX = 'mcp__coordinator__'
 const MEMBER_TOOLS = ['team_list', 'team_message', 'channel_list', 'channel_post', 'channel_read', 'channel_create', 'channel_add', 'channel_leave'] as const
 const WORKER_TOOLS = ['team_report'] as const
-const COORDINATOR_TOOLS = ['team_note', 'team_start', 'team_restart', 'team_retire', 'team_promote', 'channel_archive'] as const
+const COORDINATOR_TOOLS = ['team_note', 'team_start', 'team_restart', 'team_retire', 'team_promote', 'team_cleanup', 'channel_archive'] as const
 
 const str = (description: string) => ({ type: 'string', description })
 
@@ -122,6 +122,11 @@ const SPECS = [
     name: 'team_retire',
     description: "Coordinator only. Retires a worker whose done criterion you verified: stops and removes its session. Keeps it if its worktree holds unpushed work.",
     inputSchema: { type: 'object', properties: { member: str('The worker') }, required: ['member'], additionalProperties: false },
+  },
+  {
+    name: 'team_cleanup',
+    description: "Coordinator only. Removes the team's sessions the roster no longer names: old ones a restart left stopped, and entries with no process. Conversations stay on disk; a worktree that may hold unsaved work is kept.",
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'team_promote',
@@ -379,6 +384,8 @@ async function answerTool($: EngineInterface, tool: string, i: Input, me: Me): P
       return channelLeave($, i, me)
     case 'channel_archive':
       return channelArchive($, i, me)
+    case 'team_cleanup':
+      return teamCleanup($, i, me)
     default:
       return no(`Unknown tool ${tool}.`)
   }
@@ -496,7 +503,37 @@ async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer
     if (x) Object.assign(x, { id, status: 'running', ...(id === short ? { sessionId } : { sessionId: undefined }) })
     return r
   })
-  return ok(id === short ? `Restarted ${w.name} as ${id}.` : `Restarted ${w.name}, but as a copy ${id}; the old session may still run.`)
+  if (id === short) return ok(`Restarted ${w.name} as ${id}.`)
+  // The conversation goes on under the new id: remove the old session, which `claude rm` keeps on disk.
+  const removed = await run($, ['claude', 'rm', short])
+  return ok(
+    removed.exitCode === 0
+      ? `Restarted ${w.name} as ${id}; removed its old session ${short}.`
+      : `Restarted ${w.name} as ${id}; its old session ${short} stays: ${removed.out.split('\n')[0]}`,
+  )
+}
+
+/**
+ * Removes the team's sessions the roster no longer names: ones a restart replaced
+ * and left stopped. `claude rm` keeps each conversation, and refuses a worktree
+ * that may hold unsaved work.
+ */
+async function teamCleanup($: EngineInterface, _i: Input, me: Me): Promise<Answer> {
+  const { exitCode, stdout } = await $.process.run(['claude', 'agents', '--json', '--all'], { timeoutMs: 20_000 })
+  if (exitCode !== 0) return no('claude agents --json --all failed.')
+  const names = new Set(me.roster.workers.map(w => w.name))
+  const onRoster = new Set([...me.roster.workers.map(w => w.id), (me.roster.coordinator.sessionId ?? '').slice(0, 8)])
+  const sessions = JSON.parse(stdout) as Array<{ id?: string; name?: string; state?: string; kind?: string; pid?: number | null }>
+  const stale = sessions.filter(
+    s => s.id && !onRoster.has(s.id) && s.name && (names.has(s.name) || s.name.startsWith(`${me.roster.coordinator.name}:`)) && (s.state === 'stopped' || (s.kind === 'background' && s.pid === null)),
+  )
+  if (!stale.length) return ok('Nothing to clean up.')
+  const lines: string[] = []
+  for (const s of stale) {
+    const removed = await run($, ['claude', 'rm', s.id as string])
+    lines.push(removed.exitCode === 0 ? `removed ${s.id} (${s.name})` : `kept ${s.id} (${s.name}): ${removed.out.split('\n')[0]}`)
+  }
+  return ok(lines.join('\n'))
 }
 
 async function teamRetire($: EngineInterface, i: Input, me: Me): Promise<Answer> {
