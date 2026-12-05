@@ -41,6 +41,9 @@ const AGENTS = [
   { id: 'b0b0b0b0', sessionId: LEDGER, name: 'ENG-1405 ledger', kind: 'background', pid: null, state: 'working' },
 ]
 
+/** The exit code of the plugin's wait-until-stopped script: 1 when the session never leaves the list. */
+let WAIT_EXIT = 0
+
 /** Sessions `claude agents --json --all` adds: a team worker's old stopped one, and another effort's. */
 const OLD = [
   { id: 'deadbeef', sessionId: 'deadbeef-6666-4000-8000-000000000000', name: 'ENG-1401 refunds', kind: 'background', pid: null, state: 'stopped' },
@@ -120,7 +123,8 @@ function engine(on: On, own: string) {
           : argv[0] === 'gh'
             ? JSON.stringify({ data: { repository: GH } })
             : JSON.stringify(argv.includes('--all') ? all : listed)
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const exitCode = argv[0] === 'sh' ? WAIT_EXIT : 0
+    return { value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('clock.now', () => ({ value: (now += 1000) }))
   on('clock.every', () => ({ value: undefined }))
@@ -249,13 +253,15 @@ test('team_restart resumes a worker whose session ended, from its transcript', a
   ROSTER.workers.pop()
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
+  // `claude agents` may keep listing the killed session as live, so the wait never sees it go.
+  WAIT_EXIT = 1
   const restarted = await $.tool.call({ tool: 'mcp__coordinator__team_restart', member: 'ledger', prompt: 'Pick up #415.' })
-  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1405 ledger as b0b0b0b0')
+  WAIT_EXIT = 0
+  // It resumes anyway, from the transcript's full id; the CLI continues it under a new id, and the old entry goes.
   const resume = fake.argvs.find(a => a[1] === '--bg')
   expect(resume?.slice(0, 6)).toEqual(['claude', '--bg', '--resume', LEDGER, '-n', 'ENG-1405 ledger'])
-  // It was not live, so nothing was stopped.
-  expect(fake.argvs.some(a => a[1] === 'stop')).toBe(false)
-  expect((fake.roster().workers.find(w => w.name === 'ENG-1405 ledger') as { sessionId?: string }).sessionId).toBe(LEDGER)
+  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1405 ledger as c0c0c0c0; removed its old session b0b0b0b0')
+  expect(fake.roster().workers.find(w => w.name === 'ENG-1405 ledger')?.id).toBe('c0c0c0c0')
 })
 
 test('team_restart stops a live worker, waits outside the hook, then resumes it', async ($, on) => {

@@ -249,10 +249,10 @@ async function run($: EngineInterface, argv: string[], cwd?: string) {
  * does not count.
  */
 // A listed session with no process is a stale entry, and counts as gone.
-const WAIT_GONE = 'for i in $(seq 30); do claude agents --json | jq -e --arg id "$1" \'any(.[]; .id == $id and .pid != null)\' >/dev/null || exit 0; sleep 2; done; exit 1'
+const WAIT_GONE = 'for i in $(seq 10); do claude agents --json | jq -e --arg id "$1" \'any(.[]; .id == $id and .pid != null)\' >/dev/null || exit 0; sleep 2; done; exit 1'
 
 async function waitGone($: EngineInterface, id: string): Promise<boolean> {
-  const { exitCode } = await $.process.run(['sh', '-c', WAIT_GONE, 'sh', id], { timeoutMs: 75_000 })
+  const { exitCode } = await $.process.run(['sh', '-c', WAIT_GONE, 'sh', id], { timeoutMs: 30_000 })
   await poll($)
   return exitCode === 0 && seen.live[id] === undefined
 }
@@ -491,10 +491,11 @@ async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer
   const short = i.session ? String(i.session).slice(0, 8) : w.id
   const sessionId = (i.session && String(i.session).length > 8 ? String(i.session) : undefined) ?? (i.session ? undefined : w.sessionId) ?? fullId(short, seen.live) ?? (await findSessionId($, short))
   if (!sessionId) return no(`No session or transcript found for ${w.name} (${short}).`)
-  if (seen.live[short] !== undefined) {
-    await run($, ['claude', 'stop', short])
-    if (!(await waitGone($, short))) return no(`${w.name} (${short}) is still listed a minute after claude stop; not resuming.`)
-  }
+  // Stop it whether or not it looks live: `claude agents` can keep listing a killed session, and
+  // stopping one that ended is harmless. Then wait a little, and resume either way: a session
+  // still listed is continued under a new id, and its old entry is removed below.
+  await run($, ['claude', 'stop', short])
+  await waitGone($, short)
   const resumed = await run($, ['claude', '--bg', '--resume', sessionId, '-n', w.name, `${header(me.roster.slug, w.name)}\n\n${String(i.prompt)}`], w.cwd)
   const id = parseBgId(resumed.out)
   if (!id) return no(`Resume failed:\n${resumed.out}`)
