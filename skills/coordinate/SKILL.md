@@ -13,7 +13,7 @@ The **roster** is the single source of truth for who works on what: a JSON file 
 ## 1. Name the effort
 
 1. Read the **local setup**, if present: `${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/setup.md` for this machine, then `.claude/coordinator.md` in the repository the work lives in. A setup names the skills each role runs, the trunk, the tracker's statuses and the local checks; it overrides this skill's generic wording wherever the two differ, the repository's over the machine's. Without one, ask the human for what a step needs as you reach it.
-2. Call `ListAgents`: its first line names this session. The name labels the effort for the human and prefixes every worker's name, so it must say what the effort is (`payments migration`, `ENG-1498 planning map`). If it is generic, ask the human to `/rename` the session, and wait. The **address** every worker messages is this session's id, `$CLAUDE_CODE_SESSION_ID`, not its name: an id survives a rename.
+2. Call `ListAgents`: its first line names this session. The name labels the effort for the human and prefixes every worker's name, so it must say what the effort is (`payments migration`, `ENG-1498 planning map`). If it is generic, ask the human to `/rename` the session, and wait. The **address** every worker messages is this session's id, `$CLAUDE_CODE_SESSION_ID`, not its name: an id survives a rename. Ask the human to **pin** this session in the agent view (select it, `Ctrl+T`) so it heads the list; the plugin tints it with `/color` once its roster is written.
 3. Settle the **goal** and the **source** with the human in one exchange: a planning map, a project or issue list, a set of reports or questions, or open PRs. The coordinator's **slug** is the session name, lowercased and hyphenated.
 
 Done when the setup is read (or known absent), the session has a unique name, and the source is a link you can query.
@@ -50,6 +50,7 @@ claude --bg -n "<coordinator name>: <unit>" "<brief>"
 
 It prints the worker's id: write it to the roster with status `running`. Message each worker at that id, since a session may rename itself. The **brief** is the worker's whole context, so make it stand alone:
 
+- a first line `coordinator: <slug>`, the effort's **tag**: the agent view's `n:` filter matches a session's name or first prompt, so `n:<slug>` lists this coordinator's workers, renamed or not
 - the unit, by name and link, and the skill to run on it
 - that it is one worker of the coordinator `<coordinator name>`, which it messages with SendMessage at the coordinator's id (`<coordinator id>`), never its name, at three moments: blocked on something it cannot resolve, a fast-forward pushed to a stacked branch, and done (with the evidence its done criterion asks)
 - the effort's standing rules: from [work-types.md](work-types.md) for its type, and for a stacked PR the worker rules in [stacks.md](stacks.md)

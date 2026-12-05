@@ -44,6 +44,11 @@ test("a coordinator's pane shows each worker's live state", async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(AGENTS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('clock.now', () => ({ value: 0 }))
   on('clock.every', () => ({ value: undefined }))
+  const ran: Array<{ command: string; args: string }> = []
+  on('command.run', (_, e) => {
+    ran.push({ command: e.command, args: e.args })
+    return { text: '' }
+  })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -59,5 +64,7 @@ test("a coordinator's pane shows each worker's live state", async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /ENG-1403 invoices/ }))?.text).toContain('busy')
   expect((await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ }))?.text).toContain('retired')
   expect((await ui.find({ type: 'Text', text: /workers ·/ }))?.text).toBe('4 workers · 2 working · 1 need you · 0 gone')
+  // The session owns this roster, so it tints itself once.
+  expect(ran).toEqual([{ command: 'color', args: 'purple' }])
   await ui.unmount()
 })
