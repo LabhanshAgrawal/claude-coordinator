@@ -40,6 +40,8 @@ export async function readLive($: EngineInterface): Promise<Record<string, strin
   if (exitCode !== 0) throw new Error(`claude agents --json exited ${exitCode}`)
   const live: Record<string, string> = {}
   for (const s of JSON.parse(stdout) as Array<Record<string, unknown>>) {
+    // A background session listed with no process is a stale entry: its session was killed.
+    if (s.kind === 'background' && s.pid === null) continue
     // Background sessions report `state`; interactive ones `status`.
     const state = String(s.state ?? s.status ?? 'unknown')
     if (typeof s.id === 'string') live[s.id] = state

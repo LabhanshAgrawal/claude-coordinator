@@ -241,7 +241,8 @@ async function run($: EngineInterface, argv: string[], cwd?: string) {
  * budget, and a hook past it is cut off with no answer, while a process in flight
  * does not count.
  */
-const WAIT_GONE = 'for i in $(seq 30); do claude agents --json | grep -q "\\"id\\":\\"$1\\"" || exit 0; sleep 2; done; exit 1'
+// A listed session with no process is a stale entry, and counts as gone.
+const WAIT_GONE = 'for i in $(seq 30); do claude agents --json | jq -e --arg id "$1" \'any(.[]; .id == $id and .pid != null)\' >/dev/null || exit 0; sleep 2; done; exit 1'
 
 async function waitGone($: EngineInterface, id: string): Promise<boolean> {
   const { exitCode } = await $.process.run(['sh', '-c', WAIT_GONE, 'sh', id], { timeoutMs: 75_000 })
