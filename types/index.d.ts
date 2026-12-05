@@ -63,6 +63,8 @@ declare module 'claude-code' {
       view: Shaped<RosterView>
       /** The pane's open tab: `roster`, a channel name, or `dms`. */
       tab: Shaped<string>
+      /** The conversation open in the DMs tab, or '' for the list of them. */
+      dmThread: Shaped<string>
       /** Bumped after the person posts, so the pane redraws the channel. */
       posted: Shaped<number>
     }

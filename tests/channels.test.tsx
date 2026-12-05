@@ -133,6 +133,42 @@ test('the pane has a tab per channel, and the person posts from it', async ($, o
   await ui.unmount()
 })
 
+test('the DMs tab lists conversations without reports, and opens one as a chat', async ($, on) => {
+  const dm = (at: string, from: string, to: string, text: string, kind?: string) => [
+    `${ROOT}/payments-migration/dms/${at}.json`,
+    JSON.stringify({ at: `2026-12-05T${at}:00.000Z`, from, to, text, ...(kind ? { kind } : {}) }),
+  ]
+  engine(on, COORDINATOR, Object.fromEntries([
+    dm('10:00', 'payments migration', 'ENG-1401 refunds', 'Rebase on develop, please.'),
+    dm('10:05', 'ENG-1401 refunds', 'payments migration', 'Done; pushed b914d06.'),
+    dm('10:06', 'ENG-1401 refunds', 'payments migration', 'working: green, waiting on review', 'report'),
+    // A report logged before reports carried a kind.
+    dm('10:07', 'ENG-1402 receipts', 'payments migration', 'blocked: needs a decision on refunds API'),
+    dm('10:08', 'ENG-1402 receipts', 'ENG-1401 refunds', 'Is the refunds API final?'),
+  ]))
+  await start($)
+  const ui = await $.ui.mount({
+    plugin: 'coordinator',
+    component: 'Pane',
+    requestId: 'coordinator-roster',
+    surface: 'terminal',
+    props: { title: 'Roster', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  await ui.press({ key: 'tab-dms' })
+
+  const rows = (await ui.findAll({ type: 'Button' })).map(b => b.text).filter(t => t.includes('↔'))
+  expect(rows).toHaveLength(2)
+  expect(rows[0]).toContain('ENG-1401 refunds ↔ ENG-1402 receipts')
+  expect(rows[1]).toContain('ENG-1401 refunds ↔ coordinator  2 · ')
+
+  await ui.press({ key: `dm-ENG-1401 refunds\u0000coordinator` })
+  const chat = (await ui.findAll({ type: 'Text', text: /: (Rebase|Done|working)/ })).map(t => t.text)
+  expect(chat.some(t => t.endsWith('coordinator: Rebase on develop, please.'))).toBe(true)
+  expect(chat.some(t => t.endsWith('ENG-1401 refunds: Done; pushed b914d06.'))).toBe(true)
+  expect(chat.some(t => t.includes('working: green'))).toBe(false)
+  await ui.unmount()
+})
+
 test('#coordinators reaches every coordinator on the machine', async ($, on) => {
   const fake = engine(on, COORDINATOR, { [`${ROOT}/billing/roster.json`]: JSON.stringify({ coordinator: { name: 'billing', sessionId: OTHER }, workers: [] }) })
   await start($)
