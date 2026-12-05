@@ -104,6 +104,8 @@ test('a worker messages its coordinator by role, and long messages are refused',
 
   const sent = await $.tool.call({ tool: 'mcp__coordinator__team_message', to: 'coordinator', text: 'PR #412 is green.' })
   expect(sent.deny).toBeUndefined()
+  // A registered tool's result must be plain text: the engine rejects an object in a live session.
+  expect(typeof sent.result).toBe('string')
   expect(fake.sent).toEqual([{ to: COORDINATOR, text: '[payments-migration] ENG-1401 refunds: PR #412 is green.' }])
 
   const long = await $.tool.call({ tool: 'mcp__coordinator__team_message', to: 'receipts', text: 'x'.repeat(600) })
@@ -136,6 +138,22 @@ test("a new worker's first prompt ties its session to its roster entry", async (
   expect(tax.sessionId).toBe(NEW)
   expect(tax.id).toBe('5e55a0e5')
   expect(tax.status).toBe('running')
+})
+
+test('the role line rides on the next prompt when the system prompt did not carry it', async ($, on) => {
+  engine(on, REFUNDS)
+  const contexts: Array<readonly string[] | undefined> = []
+  on('prompt.submit', (_, e) => {
+    contexts.push(e.context)
+    return { text: e.text }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const submit = (text: string) => $.prompt.submit({ text, wait: true, origin: { kind: 'composer' } } as Parameters<typeof $.prompt.submit>[0])
+  await submit('Carry on.')
+  await submit('And again.')
+  expect(contexts[0]?.join('\n')).toContain('You are ENG-1401 refunds, a worker on the team')
+  expect(contexts[1]?.join('\n') ?? '').not.toContain('a worker on the team')
 })
 
 test('team_promote hands the coordinator role to a worker', async ($, on) => {
