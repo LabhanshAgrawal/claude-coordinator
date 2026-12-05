@@ -63,9 +63,11 @@ const SPECS = [
       type: 'object',
       properties: {
         status: { type: 'string', enum: ['working', 'blocked', 'done'] },
-        note: str(`Your status in a few words, under ${MAX_NOTE} characters: it is one line in the Roster pane`),
+        note: str(
+          `What you're doing or waiting on, written to fit in ${MAX_NOTE} characters (e.g. "green, waiting on re-approval"). Leave out PR numbers and stack position: the Roster pane shows them.`,
+        ),
         evidence: str('For done: links or facts that show it'),
-        pr: { type: 'number', description: 'Your PR number, once opened' },
+        prs: { type: 'array', items: { type: 'number' }, description: 'Every PR you own, as they open; the pane shows each with its state' },
         branch: str('Your branch'),
         head: str('Your branch head after a push'),
       },
@@ -410,7 +412,8 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
   const status = String(i.status) as keyof typeof STATUS
   const note = String(i.note ?? '').trim()
   const evidence = i.evidence ? String(i.evidence) : undefined
-  if (note.length > MAX_NOTE) return no(`The note is ${note.length} characters; keep it under ${MAX_NOTE}, a few words for the Roster pane. Put detail in evidence.`)
+  if (note.length > MAX_NOTE) return no(`The note is ${note.length} characters. Rewrite it to fit in ${MAX_NOTE}: what you're doing or waiting on. Put detail in evidence.`)
+  if (/#\d+/.test(note)) return no('Leave PR numbers out of the note: the Roster pane shows your PRs. Pass them in prs.')
   if (`${note} ${evidence ?? ''}`.length > MAX_MESSAGE) return no(`Shorten the note and evidence to under ${MAX_MESSAGE} characters; link the rest.`)
   const changed = await changeRoster($, me.roster.slug, r => {
     const w = r.workers.find(x => isSession(x, seen.own))
@@ -418,7 +421,7 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
     w.status = STATUS[status] ?? w.status
     w.note = note
     if (evidence) w.evidence = evidence
-    if (typeof i.pr === 'number') w.pr = i.pr
+    if (Array.isArray(i.prs)) w.prs = [...new Set([...(w.prs ?? []), ...(w.pr ? [w.pr] : []), ...i.prs.filter((n): n is number => typeof n === 'number')])]
     if (i.branch) w.branch = String(i.branch)
     if (i.head) w.head = String(i.head)
     w.sessionId ??= seen.own

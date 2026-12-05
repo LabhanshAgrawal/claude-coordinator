@@ -50,6 +50,8 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 - `type`: `wayfinder`, `pr`, `investigation`, or `stack` (a PR in a stack; `base` then names the layer below). `mode`: `AFK` or `HITL`.
 - `status`: `planned` (on the roster, not started), `running`, `blocked`, `done` (criterion claimed, not yet retired), `retired`, or `failed`. Workers set `running`, `blocked` and `done` with `team_report`. Live state (working, idle, waiting) is not stored: the pane and `watch-workers.sh` read it from `claude agents --json`.
 - `branch`: the one branch the worker may push; the plugin refuses its pushes to any other.
+- `prs`: every PR the worker owns (`pr` is the first, from 0.4). The pane shows each in the worker's row, colored by its state on GitHub (open, merged, closed), and draws the team's PRs as a stack under the list. `repo` names their repository.
+- `note`: what the worker is doing or waiting on, written to fit in 60 characters, with no PR numbers or stack position: the pane shows those.
 - `plan` and `decisions`: the coordinator's (`team_note`); what a successor reads on `team_promote`.
 - `host`: only `local` for now.
 - Version 1 rosters (written by hand before 0.4) read the same; the first tool write upgrades them.

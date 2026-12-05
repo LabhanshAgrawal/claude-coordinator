@@ -41,6 +41,13 @@ const AGENTS = [
   { id: 'b0b0b0b0', sessionId: LEDGER, name: 'ENG-1405 ledger', kind: 'background', pid: null, state: 'working' },
 ]
 
+/** What GitHub answers for the team's PRs: refunds' first PR merged, receipts stacked on refunds. */
+const GH = {
+  p410: { number: 410, state: 'MERGED', title: 'feat(ENG-1401): refunds groundwork', baseRefName: 'main', headRefName: 'feat/refunds-groundwork' },
+  p412: { number: 412, state: 'OPEN', title: 'feat(ENG-1401): refunds', baseRefName: 'main', headRefName: 'feat/refunds' },
+  p413: { number: 413, state: 'OPEN', title: 'feat(ENG-1402): receipts', baseRefName: 'feat/refunds', headRefName: 'feat/receipts' },
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type On = Parameters<Extract<Parameters<typeof test>[1], (...args: any) => any>>[1]
 
@@ -93,7 +100,14 @@ function engine(on: On, own: string) {
     argvs.push(argv)
     if (argv[1] === 'stop' && argv[2]) stopped.add(argv[2])
     const listed = AGENTS.filter(a => !stopped.has(a.id ?? a.sessionId.slice(0, 8)))
-    const stdout = argv[1] === '--bg' ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}` : argv[0] === 'sh' ? '' : JSON.stringify(listed)
+    const stdout =
+      argv[1] === '--bg'
+        ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}`
+        : argv[0] === 'sh'
+          ? ''
+          : argv[0] === 'gh'
+            ? JSON.stringify({ data: { repository: GH } })
+            : JSON.stringify(listed)
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('clock.now', () => ({ value: (now += 1000) }))
@@ -129,20 +143,34 @@ test("a coordinator's pane shows each worker's live state, aligned", async ($, o
   await ui.unmount()
 })
 
-test("a worker's note stays on one row, and team_report refuses a long one", async ($, on) => {
-  ROSTER.workers[0] = { ...ROSTER.workers[0], note: 'word '.repeat(40).trim() } as (typeof ROSTER.workers)[number]
-  engine(on, REFUNDS)
-  ROSTER.workers[0] = { ...ROSTER.workers[0], note: 'needs re-approval' } as (typeof ROSTER.workers)[number]
+test('team_report refuses a note that is too long or names a PR, and records every PR', async ($, on) => {
+  const fake = engine(on, REFUNDS)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect(JSON.stringify(await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'working', note: 'x'.repeat(61) }))).toContain('fit in 60')
+  expect(JSON.stringify(await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'working', note: '#412 green' }))).toContain('Leave PR numbers out')
+
+  await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'working', note: 'green, waiting on re-approval', prs: [415] })
+  const refunds = fake.roster().workers.find(w => w.name === 'ENG-1401 refunds') as { prs?: number[]; note?: string }
+  expect(refunds.prs).toEqual([412, 415])
+  expect(refunds.note).toBe('green, waiting on re-approval')
+})
+
+test('the pane lists each worker’s PRs by state, and the stack in order', async ($, on) => {
+  const saved = ROSTER.workers[0]
+  ROSTER.workers[0] = { ...saved, prs: [410, 412], repo: 'acme/web' } as unknown as (typeof ROSTER.workers)[number]
+  engine(on, COORDINATOR)
+  ROSTER.workers[0] = saved as (typeof ROSTER.workers)[number]
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
-  const note = (await ui.find({ type: 'Text', text: /word word/ }))?.text ?? ''
-  expect(note.length).toBeLessThanOrEqual(80)
-  expect(note.endsWith('…')).toBe(true)
-  await ui.unmount()
+  const row = (await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text ?? ''
+  expect(row).toContain('#410 #412')
+  expect((await ui.find({ type: 'Text', text: /^ #410$/ }))?.props).toMatchObject({ color: 'magenta' })
 
-  const long = await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'working', note: 'x'.repeat(61) })
-  expect(JSON.stringify(long)).toContain('keep it under 60')
+  const stack = (await ui.findAll({ type: 'Text', text: /↳ #|^main$/ })).map(t => t.text.trim())
+  expect(stack).toEqual(['main', '↳ #410 refunds groundwork (merged)', '↳ #412 refunds', '↳ #413 receipts'])
+  await ui.unmount()
 })
 
 test('a worker messages its coordinator by role, and long messages are refused', async ($, on) => {

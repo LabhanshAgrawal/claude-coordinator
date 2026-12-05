@@ -15,7 +15,10 @@ export type RosterWorker = {
   branch?: string
   base?: string
   head?: string
+  /** The worker's first PR (0.4 and earlier). */
   pr?: number
+  /** Every PR the worker owns. */
+  prs?: number[]
   repo?: string
   /** planned, running, blocked, done, retired or failed. */
   status?: string
@@ -40,10 +43,15 @@ export type Roster = {
   workers: RosterWorker[]
 }
 
+/** A PR as GitHub reports it, for the pane's PR column and stack. */
+export type PrInfo = { number: number; state: 'OPEN' | 'MERGED' | 'CLOSED'; title: string; base: string; head: string }
+
 /** What the pane draws: the rosters found, each worker's live state by id, and when it was read. */
 export type RosterView = {
   rosters: Roster[]
   live: Record<string, string>
+  /** PRs by `<owner/repo>#<number>`. */
+  prs: Record<string, PrInfo>
   ownSessionId: string
   updatedAt: number
   error: string
