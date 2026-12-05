@@ -13,7 +13,8 @@ while true; do
   for id in $ids; do
     name=$(jq -r --arg id "$id" '.workers[] | select(.id==$id) | .name' "$roster")
     # background sessions report `state`; interactive ones report `status`
-    state=$(jq -r --arg id "$id" '[.[] | select(.id==$id or (.sessionId|tostring|startswith($id)))][0] | if . == null then "gone" else (.state // .status // "unknown") end' <<<"$live")
+    # a background session listed with no process is a stale entry: treat it as gone
+    state=$(jq -r --arg id "$id" '[.[] | select((.id==$id or (.sessionId|tostring|startswith($id))) and (.kind != "background" or .pid != null))][0] | if . == null then "gone" else (.state // .status // "unknown") end' <<<"$live")
     if [[ "${last[$id]-}" != "$state" ]]; then
       echo "$name [$id]: ${last[$id]:-start} -> $state"
       last[$id]=$state

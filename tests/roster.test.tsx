@@ -37,6 +37,8 @@ const AGENTS = [
   { id: '6dea818e', sessionId: RECEIPTS, name: 'ENG-1402 receipts', state: 'blocked' },
   // Interactive sessions report `status`.
   { sessionId: '7ec42277-ab11-5f33-b832-a24fdbd1ab7c', name: 'web-session', status: 'busy' },
+  // A stale entry: a killed background session still listed, with no process.
+  { id: 'b0b0b0b0', sessionId: LEDGER, name: 'ENG-1405 ledger', kind: 'background', pid: null, state: 'working' },
 ]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
