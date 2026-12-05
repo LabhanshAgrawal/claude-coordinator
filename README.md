@@ -16,6 +16,7 @@ Answer `y` to add the marketplace, then pick the user scope.
 
 - `/coordinator:coordinate <goal and source>` starts a coordinator in the current session: it names the effort, checks which units are ready, proposes a roster for you to approve once, then starts workers with `claude --bg`, watches them, restacks dependent PRs, and retires finished workers with `claude stop` and `claude rm`.
 - `/roster` opens the Roster pane: in a coordinator session, its own workers; elsewhere, every open coordinator. It refreshes every 15 seconds.
+- In the agent view (`claude agents`), a coordinator is tinted purple (the plugin runs `/color` in it), and `n:<coordinator slug>` lists its workers: each brief opens with `coordinator: <slug>`. Pin the coordinator with `Ctrl+T` to keep it at the top.
 
 ## Local setup
 
