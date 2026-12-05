@@ -76,6 +76,7 @@ Arm a Monitor on `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/watch-workers.sh <rost
 - **gone** (`running` on the roster, no live session), or a worker that lost its name: restart it (step 6).
 - **new units appear** (a planning ticket unblocks, an investigation spawns a follow-up): propose the added workers to the human, as in step 3.
 - **the human answers a decision**: act on it, then `team_note({ resolve })`.
+- **news several workers need** (develop moved, a merge freeze, a shared file changed): `channel_post` to `#team`, or a side channel for a few. Something another team must know goes to `#coordinators`.
 
 ## 6. Restart a worker
 

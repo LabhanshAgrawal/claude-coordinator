@@ -2,9 +2,11 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Roster, RosterWorker } from '../types'
+import { channelAdd, channelArchive, channelCreate, channelLeave, channelList, channelPost, channelRead } from './channel-tools'
 import { changeRoster, coordinatorsDir, findSessionId, logMessage, poll, seen } from './store'
 import {
   MAX_MESSAGE,
+  MAX_NOTE,
   fullId,
   handover,
   header,
@@ -21,9 +23,9 @@ import {
 type On = Parameters<Register>[0]
 
 const PREFIX = 'mcp__coordinator__'
-const MEMBER_TOOLS = ['team_list', 'team_message'] as const
+const MEMBER_TOOLS = ['team_list', 'team_message', 'channel_list', 'channel_post', 'channel_read', 'channel_create', 'channel_add', 'channel_leave'] as const
 const WORKER_TOOLS = ['team_report'] as const
-const COORDINATOR_TOOLS = ['team_note', 'team_start', 'team_restart', 'team_retire', 'team_promote'] as const
+const COORDINATOR_TOOLS = ['team_note', 'team_start', 'team_restart', 'team_retire', 'team_promote', 'channel_archive'] as const
 
 const str = (description: string) => ({ type: 'string', description })
 
@@ -61,7 +63,7 @@ const SPECS = [
       type: 'object',
       properties: {
         status: { type: 'string', enum: ['working', 'blocked', 'done'] },
-        note: str('One short line'),
+        note: str(`Your status in a few words, under ${MAX_NOTE} characters: it is one line in the Roster pane`),
         evidence: str('For done: links or facts that show it'),
         pr: { type: 'number', description: 'Your PR number, once opened' },
         branch: str('Your branch'),
@@ -128,6 +130,67 @@ const SPECS = [
       required: ['member'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'channel_list',
+    description: 'Lists your channels: #team (everyone), channels teammates made, and #coordinators (every coordinator on the machine) for a coordinator. Says how many posts each holds.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    isReadOnly: true as const,
+  },
+  {
+    name: 'channel_post',
+    description: `Posts to a channel you are in; every other member gets it. For news several members need. One fact or one ask, under ${MAX_MESSAGE} characters. Use team_message for one member.`,
+    inputSchema: {
+      type: 'object',
+      properties: { channel: str('Channel name, e.g. team'), text: str(`Under ${MAX_MESSAGE} characters`) },
+      required: ['channel', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'channel_read',
+    description: "Reads a channel's latest posts. On joining a long channel, read it here or have a subagent summarise it.",
+    inputSchema: {
+      type: 'object',
+      properties: { channel: str('Channel name'), limit: { type: 'number', description: 'How many of the latest posts (default 30)' } },
+      required: ['channel'],
+      additionalProperties: false,
+    },
+    isReadOnly: true as const,
+  },
+  {
+    name: 'channel_create',
+    description: 'Creates a channel for teammates working on related things, with a one-line description; you are in it. Add members now or with channel_add.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: str('Name: lowercase words, e.g. stack'),
+        description: str('One line: what it is for'),
+        members: { type: 'array', items: { type: 'string' }, description: 'Teammates to add' },
+      },
+      required: ['channel', 'description'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'channel_add',
+    description: 'Adds a teammate to a channel you are in. It is told the description and how many earlier posts there are.',
+    inputSchema: {
+      type: 'object',
+      properties: { channel: str('Channel name'), member: str('The teammate') },
+      required: ['channel', 'member'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'channel_leave',
+    description: 'Leaves a channel you no longer need. #team and #coordinators cannot be left.',
+    inputSchema: { type: 'object', properties: { channel: str('Channel name') }, required: ['channel'], additionalProperties: false },
+  },
+  {
+    name: 'channel_archive',
+    description: 'Coordinator only. Archives a channel; its posts stay readable.',
+    inputSchema: { type: 'object', properties: { channel: str('Channel name') }, required: ['channel'], additionalProperties: false },
   },
 ]
 
@@ -294,6 +357,20 @@ async function answerTool($: EngineInterface, tool: string, i: Input, me: Me): P
       return teamRetire($, i, me)
     case 'team_promote':
       return teamPromote($, i, me)
+    case 'channel_list':
+      return channelList($, i, me)
+    case 'channel_post':
+      return channelPost($, i, me)
+    case 'channel_read':
+      return channelRead($, i, me)
+    case 'channel_create':
+      return channelCreate($, i, me)
+    case 'channel_add':
+      return channelAdd($, i, me)
+    case 'channel_leave':
+      return channelLeave($, i, me)
+    case 'channel_archive':
+      return channelArchive($, i, me)
     default:
       return no(`Unknown tool ${tool}.`)
   }
@@ -327,6 +404,7 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
   const status = String(i.status) as keyof typeof STATUS
   const note = String(i.note ?? '').trim()
   const evidence = i.evidence ? String(i.evidence) : undefined
+  if (note.length > MAX_NOTE) return no(`The note is ${note.length} characters; keep it under ${MAX_NOTE}, a few words for the Roster pane. Put detail in evidence.`)
   if (`${note} ${evidence ?? ''}`.length > MAX_MESSAGE) return no(`Shorten the note and evidence to under ${MAX_MESSAGE} characters; link the rest.`)
   const changed = await changeRoster($, me.roster.slug, r => {
     const w = r.workers.find(x => isSession(x, seen.own))
