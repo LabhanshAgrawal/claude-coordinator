@@ -235,14 +235,18 @@ async function run($: EngineInterface, argv: string[], cwd?: string) {
   return { exitCode, out: `${stdout}\n${stderr}`.trim() }
 }
 
-/** Waits until `claude agents --json` no longer lists a session, up to a minute. */
+/**
+ * Waits until `claude agents --json` no longer lists a session, up to a minute.
+ * The wait runs in a child process: a hook's own sleeps count against its time
+ * budget, and a hook past it is cut off with no answer, while a process in flight
+ * does not count.
+ */
+const WAIT_GONE = 'for i in $(seq 30); do claude agents --json | grep -q "\\"id\\":\\"$1\\"" || exit 0; sleep 2; done; exit 1'
+
 async function waitGone($: EngineInterface, id: string): Promise<boolean> {
-  for (let i = 0; i < 30; i++) {
-    await poll($)
-    if (seen.live[id] === undefined) return true
-    await $.clock.sleep(2_000)
-  }
-  return false
+  const { exitCode } = await $.process.run(['sh', '-c', WAIT_GONE, 'sh', id], { timeoutMs: 75_000 })
+  await poll($)
+  return exitCode === 0 && seen.live[id] === undefined
 }
 
 const STATUS = { working: 'running', blocked: 'blocked', done: 'done' } as const
@@ -304,7 +308,8 @@ export function registerTeam(on: On): void {
     on('tool.run', { tool: `${PREFIX}${tool}` }, async ($, e) => {
       const me = seen.me
       if (!offers(me, tool) || !me) return no(`${tool} is not yours: ${me ? `you are this team's ${me.role}` : 'this session is on no team'}.`)
-      return answerTool($, tool, e as unknown as Input, me)
+      // A failure inside a tool comes back as its error, not as a call no hook answered.
+      return answerTool($, tool, e as unknown as Input, me).catch((err: unknown) => no(`${tool} failed: ${err instanceof Error ? err.message : String(err)}`))
     })
   }
 }
