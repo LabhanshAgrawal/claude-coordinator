@@ -15,6 +15,8 @@ const view = atom({ plugin: 'coordinator', key: 'view' } as const, EMPTY, { shap
 
 /** The tint `/color` gives a coordinator, so it stands out in the agent view. */
 const COORDINATOR_COLOR = 'purple'
+/** What `/color` takes to clear the session's color. */
+const DEFAULT_COLOR = 'default'
 let colored = false
 let role = ''
 /** Whether the person opened the pane with /roster, rather than the coordinator role opening it. */
@@ -33,6 +35,15 @@ function colorIfCoordinator($: EngineInterface) {
   })
 }
 
+/** Takes back the tint this plugin gave, once the session stops coordinating. A color the person set stays. */
+function uncolor($: EngineInterface) {
+  if (!colored) return
+  colored = false
+  void $.command.run({ command: 'color', args: DEFAULT_COLOR }).catch(() => {
+    colored = true
+  })
+}
+
 async function refresh($: EngineInterface) {
   try {
     await poll($)
@@ -47,7 +58,8 @@ async function refresh($: EngineInterface) {
       // A coordinator that handed over or left closes the pane it opened; one /roster opened stays.
       if (wasCoordinator && seen.me?.role !== 'coordinator' && !askedForPane) await $.ui.close({ id: PANE }).catch(() => undefined)
     }
-    colorIfCoordinator($)
+    if (seen.me?.role === 'coordinator') colorIfCoordinator($)
+    else uncolor($)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await update($, view, v => ({ ...v, ownSessionId: seen.own, error: message }))
