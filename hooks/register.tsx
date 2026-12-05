@@ -128,6 +128,7 @@ export const register: Register = on => {
                   <Box key={w.id} flexDirection="column">
                     <Text>
                       <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(8)}</Text> {w.name}
+                      {w.id ? <Text dimColor> {w.id}</Text> : null}
                       {w.pr ? <Text dimColor> #{w.pr}</Text> : null}
                     </Text>
                     {w.note ? <Text dimColor>{'           '}{w.note}</Text> : null}

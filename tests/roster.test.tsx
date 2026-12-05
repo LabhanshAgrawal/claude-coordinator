@@ -50,6 +50,7 @@ test("a coordinator's pane shows each worker's live state", async ($, on) => {
 
   expect((await ui.find({ type: 'Text', text: /^payments migration$/ }))?.text).toBe('payments migration')
   expect((await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text).toContain('working')
+  expect((await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text).toContain('ENG-1401 refunds 08e480c2 #412')
   expect((await ui.find({ type: 'Text', text: /ENG-1402 receipts/ }))?.text).toContain('blocked')
   expect((await ui.find({ type: 'Text', text: /ENG-1403 invoices/ }))?.text).toContain('busy')
   expect((await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ }))?.text).toContain('retired')
