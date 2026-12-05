@@ -79,6 +79,23 @@ export async function changeRoster($: EngineInterface, slug: string, change: (r:
   return 'The roster kept changing under this write; try again.'
 }
 
+/**
+ * The full session id behind a short id, from its transcript's file name
+ * (<config dir>/projects/<project>/<session id>.jsonl): a session that ended
+ * is no longer listed live, but its conversation can still be resumed.
+ */
+export async function findSessionId($: EngineInterface, shortId: string): Promise<string | undefined> {
+  if (!/^[0-9a-f]{8}$/.test(shortId)) return undefined
+  const projects = `${(await coordinatorsDir($)).replace(/\/coordinators$/, '')}/projects`
+  if (!(await $.fs.exists(projects))) return undefined
+  for (const dir of await $.fs.list(projects)) {
+    if (dir.kind !== 'dir') continue
+    const hit = (await $.fs.list(`${projects}/${dir.name}`)).find(f => f.kind === 'file' && f.name.startsWith(shortId) && f.name.endsWith('.jsonl'))
+    if (hit) return hit.name.slice(0, -'.jsonl'.length)
+  }
+  return undefined
+}
+
 /** Keeps one message as its own file, so the log needs no lock. */
 export async function logMessage($: EngineInterface, slug: string, entry: { from: string; to: string; text: string }): Promise<void> {
   const at = new Date(await $.clock.now()).toISOString()

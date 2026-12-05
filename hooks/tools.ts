@@ -2,7 +2,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Roster, RosterWorker } from '../types'
-import { changeRoster, coordinatorsDir, logMessage, poll, seen } from './store'
+import { changeRoster, coordinatorsDir, findSessionId, logMessage, poll, seen } from './store'
 import {
   MAX_MESSAGE,
   fullId,
@@ -105,7 +105,11 @@ const SPECS = [
     description: 'Coordinator only. Restarts a worker with its conversation: stops it if running, waits, then resumes it under its name with your prompt (say where to pick up and to re-arm its watches).',
     inputSchema: {
       type: 'object',
-      properties: { member: str('The worker'), prompt: str('Where it picks up') },
+      properties: {
+        member: str('The worker'),
+        prompt: str('Where it picks up'),
+        session: str("Optional: the session to use instead of the roster's, e.g. one resumed by hand (short or full id)"),
+      },
       required: ['member', 'prompt'],
       additionalProperties: false,
     },
@@ -155,6 +159,7 @@ function findWorker(roster: Roster, ref: string): RosterWorker | string {
 async function send($: EngineInterface, me: Me, to: string, text: string): Promise<string> {
   const hit = resolve(me.roster, to, seen.live)
   if ('error' in hit) return hit.error
+  if (!hit.sessionId) return `${hit.name} has no live session to message; the coordinator can team_restart it.`
   if (hit.sessionId === seen.own) return 'That is you.'
   const sent = await $.session.send({ to: { sessionId: hit.sessionId }, text: `[${me.roster.slug}] ${me.name}: ${text}` })
   if (!sent.isDelivered) return `Not delivered to ${hit.name}: ${sent.reason}`
@@ -388,21 +393,23 @@ async function teamStart($: EngineInterface, i: Input, me: Me): Promise<Answer> 
 async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer> {
   const w = findWorker(me.roster, String(i.member))
   if (typeof w === 'string') return no(w)
-  const sessionId = w.sessionId ?? fullId(w.id, seen.live)
-  if (!sessionId) return no(`${w.name} has no known session id; it must have run under this plugin once.`)
-  if (seen.live[w.id] !== undefined) {
-    await run($, ['claude', 'stop', w.id])
-    if (!(await waitGone($, w.id))) return no(`${w.name} (${w.id}) is still listed a minute after claude stop; not resuming.`)
+  // A session given by hand (one resumed outside the roster) replaces the roster's.
+  const short = i.session ? String(i.session).slice(0, 8) : w.id
+  const sessionId = (i.session && String(i.session).length > 8 ? String(i.session) : undefined) ?? (i.session ? undefined : w.sessionId) ?? fullId(short, seen.live) ?? (await findSessionId($, short))
+  if (!sessionId) return no(`No session or transcript found for ${w.name} (${short}).`)
+  if (seen.live[short] !== undefined) {
+    await run($, ['claude', 'stop', short])
+    if (!(await waitGone($, short))) return no(`${w.name} (${short}) is still listed a minute after claude stop; not resuming.`)
   }
   const resumed = await run($, ['claude', '--bg', '--resume', sessionId, '-n', w.name, `${header(me.roster.slug, w.name)}\n\n${String(i.prompt)}`], w.cwd)
   const id = parseBgId(resumed.out)
   if (!id) return no(`Resume failed:\n${resumed.out}`)
   await changeRoster($, me.roster.slug, r => {
     const x = r.workers.find(y => y.name === w.name)
-    if (x) Object.assign(x, { id, status: 'running', ...(id !== w.id ? { sessionId: undefined } : { sessionId }) })
+    if (x) Object.assign(x, { id, status: 'running', ...(id === short ? { sessionId } : { sessionId: undefined }) })
     return r
   })
-  return ok(id === w.id ? `Restarted ${w.name} as ${id}.` : `Restarted ${w.name}, but as a copy ${id}; the old session may still run.`)
+  return ok(id === short ? `Restarted ${w.name} as ${id}.` : `Restarted ${w.name}, but as a copy ${id}; the old session may still run.`)
 }
 
 async function teamRetire($: EngineInterface, i: Input, me: Me): Promise<Answer> {

@@ -17,6 +17,8 @@ const PANE = {
 const COORDINATOR = 'c0ffee00-0000-4000-8000-000000000000'
 const REFUNDS = '08e480c2-1111-4000-8000-000000000000'
 const RECEIPTS = '6dea818e-2222-4000-8000-000000000000'
+/** A worker whose session ended: not live, but its transcript is on disk. */
+const LEDGER = 'b0b0b0b0-4444-4000-8000-000000000000'
 
 const ROSTER = {
   version: 1,
@@ -54,7 +56,12 @@ function engine(on: On, own: string) {
   on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: own } }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('fs.exists', () => ({ value: true }))
-  on('fs.list', () => ({ value: [{ name: 'payments-migration', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
+  const entry = (name: string, kind: 'dir' | 'file') => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })
+  on('fs.list', (_, e) => {
+    if (e.path.endsWith('/projects')) return { value: [entry('-home-me-code', 'dir')] }
+    if (e.path.includes('/projects/')) return { value: [entry(`${LEDGER}.jsonl`, 'file')] }
+    return { value: [entry('payments-migration', 'dir')] }
+  })
   on('fs.read', () => ({ value: file }))
   on('fs.stat', () => ({ value: { kind: 'file', size: file.length, mtimeMs: 0, isLink: false, version } }))
   on('fs.write', (_, e) => {
@@ -64,7 +71,13 @@ function engine(on: On, own: string) {
     version++
     return { value: { isSet: true, version } }
   })
-  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(AGENTS), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const argvs: string[][] = []
+  on('process.run', (_, e) => {
+    const argv = [...e.argv]
+    argvs.push(argv)
+    const stdout = argv[1] === '--bg' ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}` : JSON.stringify(AGENTS)
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('clock.now', () => ({ value: 0 }))
   on('clock.every', () => ({ value: undefined }))
   on('command.run', (_, e) => {
@@ -75,7 +88,7 @@ function engine(on: On, own: string) {
     sent.push({ to: e.to, text: e.text })
     return { isDelivered: true }
   })
-  return { sent, ran, roster: () => JSON.parse(file) as typeof ROSTER & { coordinator: { sessionId: string } } }
+  return { sent, ran, argvs, roster: () => JSON.parse(file) as typeof ROSTER & { coordinator: { sessionId: string } } }
 }
 
 test("a coordinator's pane shows each worker's live state, aligned", async ($, on) => {
@@ -154,6 +167,21 @@ test('the role line rides on the next prompt when the system prompt did not carr
   await submit('And again.')
   expect(contexts[0]?.join('\n')).toContain('You are ENG-1401 refunds, a worker on the team')
   expect(contexts[1]?.join('\n') ?? '').not.toContain('a worker on the team')
+})
+
+test('team_restart resumes a worker whose session ended, from its transcript', async ($, on) => {
+  ROSTER.workers.push({ name: 'ENG-1405 ledger', id: 'b0b0b0b0', status: 'running', cwd: '/code' } as (typeof ROSTER.workers)[number])
+  const fake = engine(on, COORDINATOR)
+  ROSTER.workers.pop()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const restarted = await $.tool.call({ tool: 'mcp__coordinator__team_restart', member: 'ledger', prompt: 'Pick up #415.' })
+  expect(JSON.stringify(restarted)).toContain('Restarted ENG-1405 ledger as b0b0b0b0')
+  const resume = fake.argvs.find(a => a[1] === '--bg')
+  expect(resume?.slice(0, 6)).toEqual(['claude', '--bg', '--resume', LEDGER, '-n', 'ENG-1405 ledger'])
+  // It was not live, so nothing was stopped.
+  expect(fake.argvs.some(a => a[1] === 'stop')).toBe(false)
+  expect((fake.roster().workers.find(w => w.name === 'ENG-1405 ledger') as { sessionId?: string }).sessionId).toBe(LEDGER)
 })
 
 test('team_promote hands the coordinator role to a worker', async ($, on) => {
