@@ -12,10 +12,11 @@ The **roster** is the single source of truth for who works on what: a JSON file 
 
 ## 1. Name the effort
 
-1. Call `ListAgents`: its first line names this session. That name is the address every worker messages, so it must be unique and say what the effort is (`payments migration`, `ENG-1498 planning map`). If it is generic, ask the human to `/rename` the session, and wait.
-2. Settle the **goal** and the **source** with the human in one exchange: a planning map, a project or issue list, a set of reports or questions, or open PRs. The coordinator's **slug** is the session name, lowercased and hyphenated.
+1. Read the **local setup**, if present: `${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/setup.md` for this machine, then `.claude/coordinator.md` in the repository the work lives in. A setup names the skills each role runs, the trunk, the tracker's statuses and the local checks; it overrides this skill's generic wording wherever the two differ, the repository's over the machine's. Without one, ask the human for what a step needs as you reach it.
+2. Call `ListAgents`: its first line names this session. That name is the address every worker messages, so it must be unique and say what the effort is (`payments migration`, `ENG-1498 planning map`). If it is generic, ask the human to `/rename` the session, and wait.
+3. Settle the **goal** and the **source** with the human in one exchange: a planning map, a project or issue list, a set of reports or questions, or open PRs. The coordinator's **slug** is the session name, lowercased and hyphenated.
 
-Done when the session has a unique name and the source is a link you can query.
+Done when the setup is read (or known absent), the session has a unique name, and the source is a link you can query.
 
 ## 2. Survey the units
 
