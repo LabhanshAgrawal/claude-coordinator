@@ -46,8 +46,14 @@ type On = Parameters<Extract<Parameters<typeof test>[1], (...args: any) => any>>
 function engine(on: On, own: string) {
   const sent: Array<{ to: unknown; text: string }> = []
   const ran: Array<{ command: string; args: string }> = []
-  let file = JSON.stringify(ROSTER)
-  let version = 1
+  // An in-memory disk: path → text, and a version per path.
+  const ROSTER_PATH = '/home/me/.claude/coordinators/payments-migration/roster.json'
+  const disk = new Map<string, string>([
+    [ROSTER_PATH, JSON.stringify(ROSTER)],
+    [`/home/me/.claude/projects/-home-me-code/${LEDGER}.jsonl`, '{}'],
+  ])
+  const versions = new Map<string, number>([[ROSTER_PATH, 1]])
+  let now = 0
   on('command.register', () => ({ value: { command: 'roster' } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__coordinator__${e.name}` } }))
   on('ui.invalidate', () => ({ value: undefined }))
@@ -55,21 +61,28 @@ function engine(on: On, own: string) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: own } }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
-  on('fs.exists', () => ({ value: true }))
-  const entry = (name: string, kind: 'dir' | 'file') => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })
+  on('fs.exists', (_, e) => ({ value: [...disk.keys()].some(p => p === e.path || p.startsWith(`${e.path}/`)) }))
   on('fs.list', (_, e) => {
-    if (e.path.endsWith('/projects')) return { value: [entry('-home-me-code', 'dir')] }
-    if (e.path.includes('/projects/')) return { value: [entry(`${LEDGER}.jsonl`, 'file')] }
-    return { value: [entry('payments-migration', 'dir')] }
+    const children = new Map<string, 'dir' | 'file'>()
+    for (const p of disk.keys()) {
+      if (!p.startsWith(`${e.path}/`)) continue
+      const [head, ...rest] = p.slice(e.path.length + 1).split('/')
+      if (head) children.set(head, rest.length ? 'dir' : 'file')
+    }
+    return { value: [...children].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })) }
   })
-  on('fs.read', () => ({ value: file }))
-  on('fs.stat', () => ({ value: { kind: 'file', size: file.length, mtimeMs: 0, isLink: false, version } }))
+  on('fs.read', (_, e) => {
+    const text = disk.get(e.path)
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: text }
+  })
+  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: disk.get(e.path)?.length ?? 0, mtimeMs: 0, isLink: false, version: versions.get(e.path) ?? 0 } }))
   on('fs.write', (_, e) => {
-    if (!e.path.endsWith('roster.json')) return { value: { isSet: true, version: 1 } }
+    const version = versions.get(e.path) ?? 0
     if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
-    file = e.text
-    version++
-    return { value: { isSet: true, version } }
+    disk.set(e.path, e.text)
+    versions.set(e.path, version + 1)
+    return { value: { isSet: true, version: version + 1 } }
   })
   const argvs: string[][] = []
   on('process.run', (_, e) => {
@@ -78,7 +91,7 @@ function engine(on: On, own: string) {
     const stdout = argv[1] === '--bg' ? `backgrounded · ${argv[3]?.slice(0, 8) ?? '00000000'}` : JSON.stringify(AGENTS)
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('clock.now', () => ({ value: 0 }))
+  on('clock.now', () => ({ value: (now += 1000) }))
   on('clock.every', () => ({ value: undefined }))
   on('command.run', (_, e) => {
     ran.push({ command: e.command, args: e.args })
@@ -88,7 +101,7 @@ function engine(on: On, own: string) {
     sent.push({ to: e.to, text: e.text })
     return { isDelivered: true }
   })
-  return { sent, ran, argvs, roster: () => JSON.parse(file) as typeof ROSTER & { coordinator: { sessionId: string } } }
+  return { sent, ran, argvs, disk, roster: () => JSON.parse(disk.get(ROSTER_PATH) ?? '{}') as typeof ROSTER & { coordinator: { sessionId: string } } }
 }
 
 test("a coordinator's pane shows each worker's live state, aligned", async ($, on) => {
@@ -109,6 +122,22 @@ test("a coordinator's pane shows each worker's live state, aligned", async ($, o
   // It coordinates this team, so it tints itself once.
   expect(fake.ran).toEqual([{ command: 'color', args: 'purple' }])
   await ui.unmount()
+})
+
+test("a worker's note stays on one row, and team_report refuses a long one", async ($, on) => {
+  ROSTER.workers[0] = { ...ROSTER.workers[0], note: 'word '.repeat(40).trim() } as (typeof ROSTER.workers)[number]
+  engine(on, REFUNDS)
+  ROSTER.workers[0] = { ...ROSTER.workers[0], note: 'needs re-approval' } as (typeof ROSTER.workers)[number]
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  const note = (await ui.find({ type: 'Text', text: /word word/ }))?.text ?? ''
+  expect(note.length).toBeLessThanOrEqual(80)
+  expect(note.endsWith('…')).toBe(true)
+  await ui.unmount()
+
+  const long = await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'working', note: 'x'.repeat(61) })
+  expect(JSON.stringify(long)).toContain('keep it under 60')
 })
 
 test('a worker messages its coordinator by role, and long messages are refused', async ($, on) => {

@@ -51,6 +51,12 @@ export type RosterView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    coordinator: { view: Shaped<RosterView> }
+    coordinator: {
+      view: Shaped<RosterView>
+      /** The pane's open tab: `roster`, a channel name, or `dms`. */
+      tab: Shaped<string>
+      /** Bumped after the person posts, so the pane redraws the channel. */
+      posted: Shaped<number>
+    }
   }
 }

@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Roster, RosterView, RosterWorker } from '../types'
-import { poll, seen } from './store'
+import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
+import { coordinatorsDir, poll, seen } from './store'
 import { registerTeam, registerTools } from './tools'
 
 const PANE = 'coordinator-roster'
@@ -12,6 +13,42 @@ const POLL_MS = 15_000
 const EMPTY: RosterView = { rosters: [], live: {}, ownSessionId: '', updatedAt: 0, error: '' }
 // Change the tag when RosterView's fields change: it declines what an earlier version stored.
 const view = atom({ plugin: 'coordinator', key: 'view' } as const, EMPTY, { shape: 'view-1' })
+const tab = atom({ plugin: 'coordinator', key: 'tab' } as const, 'roster', { shape: 'tab-1' })
+const posted = atom({ plugin: 'coordinator', key: 'posted' } as const, 0, { shape: 'posted-1' })
+
+/** What the person's posts from the pane are signed with. */
+let human = 'you'
+
+/** Posts as the person from the pane: logged and pushed to every member, like a member's post. */
+async function humanPost($: EngineInterface, roster: Roster | undefined, channel: string, value: string) {
+  const text = value.trim()
+  if (!text) return
+  const long = tooLong(text)
+  if (long) return void $.ui.toast(long)
+  const meta = await readMeta($, roster, channel)
+  if (!meta) return void $.ui.toast(`No channel #${channel}.`)
+  // The session whose pane it is shows the post already; everyone else gets it pushed.
+  const { missed } = await post($, roster, meta, human, text, seen.own)
+  if (missed.length) void $.ui.toast(`Not reached: ${missed.join(', ')}`)
+  await update($, posted, n => n + 1)
+}
+
+/** A team's direct messages, latest last, one line each. */
+async function readDms($: EngineInterface, slug: string, limit: number): Promise<string[]> {
+  const dir = `${await coordinatorsDir($)}/${slug}/dms`
+  if (!slug || !(await $.fs.exists(dir))) return []
+  const names = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name).sort().slice(-limit)
+  const lines: string[] = []
+  for (const name of names) {
+    try {
+      const m = JSON.parse(await $.fs.read(`${dir}/${name}`)) as { at: string; from: string; to: string; text: string }
+      lines.push(`${m.at.slice(11, 16)} ${m.from} → ${m.to}: ${m.text}`)
+    } catch {
+      // A message mid-write: skip it.
+    }
+  }
+  return lines
+}
 
 /** The tint `/color` gives a coordinator, so it stands out in the agent view. */
 const COORDINATOR_COLOR = 'purple'
@@ -106,6 +143,7 @@ export const register: Register = on => {
 
     const env = await $.process.hookEnv()
     seen.own = env.CLAUDE_CODE_SESSION_ID ?? ''
+    human = (await $.env.get('USER')) || 'you'
     await refresh($)
     $.clock.every(POLL_MS, () => refresh($))
 
@@ -123,13 +161,54 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
     const v = await read($, view)
     const rosters = shown(v)
     const cols = e.props.bodyColumns ?? 80
+    const rows = Math.max(5, (e.props.scroll?.bodyRows ?? 30) - 4)
+    await read($, posted)
+
+    // Tabs: the roster, then the focused team's channels, #coordinators, and its direct messages.
+    const focus = rosters[0]
+    const channels = focus ? (await listChannels($, focus)).filter(c => !c.archivedAt).map(c => c.name) : []
+    const tabs = ['roster', ...channels, ...(seen.rosters.length > 0 ? [COORDINATORS] : []), ...(focus ? ['dms'] : [])]
+    const current = tabs.includes(await read($, tab)) ? await read($, tab) : 'roster'
+    const tabBar = (
+      <Box flexDirection="row" gap={1}>
+        {tabs.map(t => (
+          <Button key={`tab-${t}`} plain dimColor={t !== current} onPress={() => void update($, tab, () => t)}>
+            {t === 'roster' ? 'Roster' : t === 'dms' ? 'DMs' : `#${t}`}
+          </Button>
+        ))}
+      </Box>
+    )
+
+    if (current !== 'roster') {
+      const lines = current === 'dms' ? await readDms($, focus?.slug ?? '', rows) : (await readPosts($, focus?.slug, current, rows)).posts.map(p => `${p.at.slice(11, 16)} ${p.from}: ${p.text}`)
+      return (
+        <Box flexDirection="column">
+          {tabBar}
+          {lines.length === 0 && <Text dimColor>No messages yet.</Text>}
+          {lines.map((l, i) => (
+            <Text key={`m${i}`} wrap="wrap">
+              {l}
+            </Text>
+          ))}
+          {current !== 'dms' && (
+            <Input
+              key="post"
+              placeholder={`Post to #${current} as ${human}`}
+              submitLabel="Post"
+              onSubmit={value => void humanPost($, focus, current, value)}
+            />
+          )}
+        </Box>
+      )
+    }
 
     return (
       <Box flexDirection="column">
+        {tabBar}
         {v.error !== '' && <Text color="red">Could not refresh: {v.error}</Text>}
         {rosters.length === 0 && <Text dimColor>No coordinator rosters. /coordinate writes one.</Text>}
         {rosters.map(r => {
@@ -156,7 +235,12 @@ export const register: Register = on => {
                       {idWidth ? <Text dimColor> {(w.id ?? '').padEnd(idWidth)}</Text> : null}
                       {prWidth ? <Text dimColor> {(w.pr ? `#${w.pr}` : '').padEnd(prWidth)}</Text> : null}
                     </Text>
-                    {w.note ? <Text dimColor>{' '.repeat(2 + STATE_WIDTH + 1)}{w.note}</Text> : null}
+                    {w.note ? (
+                      <Text dimColor wrap="truncate">
+                        {' '.repeat(2 + STATE_WIDTH + 1)}
+                        {fit(w.note.replace(/\s+/g, ' '), Math.max(8, cols - (2 + STATE_WIDTH + 1))).trimEnd()}
+                      </Text>
+                    ) : null}
                   </Box>
                 )
               })}
