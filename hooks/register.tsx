@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Roster, RosterView, RosterWorker } from '../types'
+import type { PrInfo, Roster, RosterView, RosterWorker } from '../types'
+import { prKey, prsOf, repoOf, stackLines } from './prs'
 import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
 import { coordinatorsDir, poll, seen } from './store'
 import { registerTeam, registerTools } from './tools'
@@ -10,9 +11,16 @@ const PANE = 'coordinator-roster'
 const TITLE = 'Roster'
 const POLL_MS = 15_000
 
-const EMPTY: RosterView = { rosters: [], live: {}, ownSessionId: '', updatedAt: 0, error: '' }
+const EMPTY: RosterView = { rosters: [], live: {}, prs: {}, ownSessionId: '', updatedAt: 0, error: '' }
 // Change the tag when RosterView's fields change: it declines what an earlier version stored.
-const view = atom({ plugin: 'coordinator', key: 'view' } as const, EMPTY, { shape: 'view-1' })
+const view = atom({ plugin: 'coordinator', key: 'view' } as const, EMPTY, { shape: 'view-2' })
+
+/** How a PR number is drawn by its state: open plain, merged purple, closed red and struck through. */
+const PR_STYLE: Record<PrInfo['state'], { color?: string; dimColor?: boolean; strikethrough?: boolean }> = {
+  OPEN: {},
+  MERGED: { color: 'magenta' },
+  CLOSED: { color: 'red', dimColor: true, strikethrough: true },
+}
 const tab = atom({ plugin: 'coordinator', key: 'tab' } as const, 'roster', { shape: 'tab-1' })
 const posted = atom({ plugin: 'coordinator', key: 'posted' } as const, 0, { shape: 'posted-1' })
 
@@ -85,7 +93,7 @@ async function refresh($: EngineInterface) {
   try {
     await poll($)
     const updatedAt = await $.clock.now()
-    await update($, view, () => ({ rosters: seen.rosters, live: seen.live, ownSessionId: seen.own, updatedAt, error: '' }))
+    await update($, view, () => ({ rosters: seen.rosters, live: seen.live, prs: seen.prs, ownSessionId: seen.own, updatedAt, error: '' }))
     // A new role offers other tools: have the model's tool list asked for again.
     const now = seen.me ? `${seen.me.roster.slug}:${seen.me.role}` : ''
     if (now !== role) {
@@ -215,7 +223,14 @@ export const register: Register = on => {
           const states = r.workers.map(w => stateOf(w, v.live))
           const count = (s: string) => states.filter(x => x === s).length
           const idWidth = Math.max(0, ...r.workers.map(w => w.id?.length ?? 0))
-          const prWidth = Math.max(0, ...r.workers.map(w => (w.pr ? `#${w.pr}`.length : 0)))
+          // Every PR a worker owns, in one column: "#412 #415".
+          const prText = (w: RosterWorker) => prsOf(w).map(n => `#${n}`).join(' ')
+          const prWidth = Math.max(0, ...r.workers.map(w => prText(w).length))
+          const prState = (w: RosterWorker, n: number) => {
+            const repo = repoOf(r, w)
+            return repo ? v.prs[prKey(repo, n)]?.state : undefined
+          }
+          const stack = stackLines(r, v.prs)
           // ● + state column, then name, id and PR columns, one space apart.
           const fixed = 2 + STATE_WIDTH + 1 + (idWidth ? idWidth + 1 : 0) + (prWidth ? prWidth + 1 : 0)
           const nameWidth = Math.max(8, Math.min(Math.max(...r.workers.map(w => w.name.length)), cols - fixed))
@@ -233,17 +248,41 @@ export const register: Register = on => {
                     <Text>
                       <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(STATE_WIDTH)}</Text> {fit(w.name, nameWidth)}
                       {idWidth ? <Text dimColor> {(w.id ?? '').padEnd(idWidth)}</Text> : null}
-                      {prWidth ? <Text dimColor> {(w.pr ? `#${w.pr}` : '').padEnd(prWidth)}</Text> : null}
+                      {prsOf(w).map(n => (
+                        <Text key={`pr${n}`} {...PR_STYLE[prState(w, n) ?? 'OPEN']}>
+                          {' '}#{n}
+                        </Text>
+                      ))}
                     </Text>
                     {w.note ? (
-                      <Text dimColor wrap="truncate">
+                      <Text dimColor>
                         {' '.repeat(2 + STATE_WIDTH + 1)}
-                        {fit(w.note.replace(/\s+/g, ' '), Math.max(8, cols - (2 + STATE_WIDTH + 1))).trimEnd()}
+                        {w.note}
                       </Text>
                     ) : null}
                   </Box>
                 )
               })}
+              {stack.length > 0 && (
+                <Box flexDirection="column" marginTop={1}>
+                  <Text bold>Stack</Text>
+                  {stack.map((l, i) =>
+                    l.pr ? (
+                      <Text key={`st${i}`} wrap="truncate">
+                        {'  '.repeat(l.depth + 1)}
+                        <Text dimColor>↳ </Text>
+                        <Text {...PR_STYLE[l.pr.state]}>{l.text}</Text>
+                        {l.pr.state !== 'OPEN' && <Text dimColor> ({l.pr.state.toLowerCase()})</Text>}
+                      </Text>
+                    ) : (
+                      <Text key={`st${i}`} dimColor>
+                        {'  '.repeat(l.depth)}
+                        {l.text}
+                      </Text>
+                    ),
+                  )}
+                </Box>
+              )}
             </Box>
           )
         })}

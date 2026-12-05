@@ -1,15 +1,20 @@
 // Reading and writing rosters, and what this session last read of them.
 import type { EngineInterface } from 'claude-code'
 
-import type { Roster } from '../types'
+import type { PrInfo, Roster } from '../types'
+import { fetchPrs } from './prs'
 import { whoAmI, type Me } from './team'
 
 /** What the last poll found, for the hooks that answer between polls. */
-export const seen: { rosters: Roster[]; live: Record<string, string>; own: string; me?: Me } = {
+export const seen: { rosters: Roster[]; live: Record<string, string>; prs: Record<string, PrInfo>; own: string; me?: Me } = {
   rosters: [],
   live: {},
+  prs: {},
   own: '',
 }
+
+/** PR states change slowly and cost a GitHub call: read them every fourth poll (once a minute). */
+let pollsSincePrs = Infinity
 
 export async function coordinatorsDir($: EngineInterface): Promise<string> {
   const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${await $.env.get('HOME')}/.claude`
@@ -56,6 +61,10 @@ export async function poll($: EngineInterface): Promise<void> {
   seen.rosters = rosters
   seen.live = live
   seen.me = whoAmI(rosters, seen.own)
+  if (++pollsSincePrs >= 4) {
+    pollsSincePrs = 0
+    seen.prs = { ...seen.prs, ...(await fetchPrs($, rosters).catch(() => ({}))) }
+  }
 }
 
 /**
