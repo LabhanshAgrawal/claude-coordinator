@@ -81,7 +81,7 @@ Arm a Monitor on `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/watch-workers.sh <rost
 
 ## 6. Restart a worker
 
-`team_restart` brings a worker back with its whole conversation, under its roster name: it stops the session if it runs, waits until it is gone, then resumes it with your prompt. Make the prompt stand alone: the state of its PR or ticket now, and to re-arm its watches (a `/loop`, a Monitor), since a stop ends them.
+`team_restart` brings a worker back with its whole conversation, under its roster name and the same id: it respawns the session, running or stopped, and sends it your prompt, so no second entry is left in the agent view. A session the CLI no longer lists is resumed from its transcript instead. Make the prompt stand alone: the state of its PR or ticket now, and to re-arm its watches (a `/loop`, a Monitor), since a restart ends them.
 
 Done when `team_list` shows it running under its name. If `team_restart` says it started a copy, stop the old session and tell the human.
 
