@@ -64,12 +64,28 @@ Arm a Monitor on `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/watch-workers.sh <rost
 
 - **blocked**: read `claude logs <id>`. A permission prompt or a HITL question is the human's: tell them which worker and what it asks. Anything you can settle (a fact, a decision already made, a restack), answer by message.
 - **a fast-forward on a stacked branch**: restack the layers above ([stacks.md](stacks.md)) and tell each moved worker its new head.
-- **done**: check the done criterion yourself (the PR is merged, the ticket closed with its resolution, the verdict posted); a worker's word is a claim, the tracker is the evidence. Then retire it (step 6).
+- **done**: check the done criterion yourself (the PR is merged, the ticket closed with its resolution, the verdict posted); a worker's word is a claim, the tracker is the evidence. Then retire it (step 7).
+- **gone** (the roster says `running`, `claude agents --json` has no session with its id), or a worker that lost its name: restart it (step 6).
 - **new units appear** (a planning ticket unblocks, an investigation spawns a follow-up): propose the added workers to the human, as in step 3.
 
 Keep the roster current at every event: status, PR, branch, head, note.
 
-## 6. Retire a worker
+## 6. Restart a worker
+
+A restart brings a worker back with its whole conversation, under its roster name, with a prompt that tells it where to pick up. It is two steps, in order:
+
+1. **Stop** it, if it still runs: `claude stop <id>`. Wait until `claude agents --json` no longer lists the id. A resume sent while the session still runs starts a copy under a new id instead.
+2. **Resume** it, from the roster's `cwd`:
+
+   ```sh
+   claude --bg --resume <session id> -n "<worker name>" "<prompt>"
+   ```
+
+   `<session id>` is the full id: the worker's transcript name, `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/<id>*.jsonl`. The prompt arrives as the worker's own user prompt, so it may carry the coordinator's id. Make it stand alone: the unit, the state of its PR or ticket now, and to re-arm its watches (a `/loop`, a Monitor), since a stop ends them.
+
+Done when `claude agents --json` lists the id once, under the worker's name, working or idle. If the resume printed a new id (it started a copy), stop the old one and write the new id to the roster.
+
+## 7. Retire a worker
 
 Once its done criterion is verified:
 
@@ -80,6 +96,6 @@ claude rm <id>
 
 `rm` keeps the conversation (`claude --resume` still lists it) and removes the session and its worktree from the active list. It refuses a worktree with unpushed or uncommitted work: report that to the human with what `rm` printed, and leave the worker in place. Set its roster status to `retired`.
 
-## 7. Close the effort
+## 8. Close the effort
 
 The effort is done when every roster worker is `retired` or `failed`, and nothing in the source is left without a worker. Post the summary the human reads: per unit, its outcome and link; what failed and why; what the human still has to do. Set the roster's `closedAt`.

@@ -73,6 +73,13 @@ const COLOR: Record<string, string> = {
   failed: 'red',
 }
 
+const STATE_WIDTH = 8
+
+/** Pads `text` to `width`, or cuts it to fit with an ellipsis. */
+function fit(text: string, width: number): string {
+  return text.length <= width ? text.padEnd(width) : `${text.slice(0, width - 1)}…`
+}
+
 /** This session's own roster first when it is a coordinator; otherwise every open roster. */
 function shown(v: RosterView): Roster[] {
   const own = v.rosters.filter(r => r.coordinator.sessionId && v.ownSessionId && r.coordinator.sessionId === v.ownSessionId)
@@ -107,6 +114,7 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const v = await read($, view)
     const rosters = shown(v)
+    const cols = e.props.bodyColumns ?? 80
 
     return (
       <Box flexDirection="column">
@@ -115,6 +123,11 @@ export const register: Register = on => {
         {rosters.map(r => {
           const states = r.workers.map(w => stateOf(w, v.live))
           const count = (s: string) => states.filter(x => x === s).length
+          const idWidth = Math.max(0, ...r.workers.map(w => w.id?.length ?? 0))
+          const prWidth = Math.max(0, ...r.workers.map(w => (w.pr ? `#${w.pr}`.length : 0)))
+          // ● + state column, then name, id and PR columns, one space apart.
+          const fixed = 2 + STATE_WIDTH + 1 + (idWidth ? idWidth + 1 : 0) + (prWidth ? prWidth + 1 : 0)
+          const nameWidth = Math.max(8, Math.min(Math.max(...r.workers.map(w => w.name.length)), cols - fixed))
           return (
             <Box key={r.slug} flexDirection="column" marginBottom={1}>
               <Text bold>{r.coordinator.name}</Text>
@@ -127,11 +140,11 @@ export const register: Register = on => {
                 return (
                   <Box key={w.id} flexDirection="column">
                     <Text>
-                      <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(8)}</Text> {w.name}
-                      {w.id ? <Text dimColor> {w.id}</Text> : null}
-                      {w.pr ? <Text dimColor> #{w.pr}</Text> : null}
+                      <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(STATE_WIDTH)}</Text> {fit(w.name, nameWidth)}
+                      {idWidth ? <Text dimColor> {(w.id ?? '').padEnd(idWidth)}</Text> : null}
+                      {prWidth ? <Text dimColor> {(w.pr ? `#${w.pr}` : '').padEnd(prWidth)}</Text> : null}
                     </Text>
-                    {w.note ? <Text dimColor>{'           '}{w.note}</Text> : null}
+                    {w.note ? <Text dimColor>{' '.repeat(2 + STATE_WIDTH + 1)}{w.note}</Text> : null}
                   </Box>
                 )
               })}
