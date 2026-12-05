@@ -1,20 +1,42 @@
-/** One worker as the coordinate skill's roster.json records it (roster.md). */
+/** One worker as a team's roster.json records it (skills/coordinate/roster.md). */
 export type RosterWorker = {
   name: string
+  /** The short id `claude --bg` printed: the first 8 characters of the session id. */
   id: string
+  /** The full session id, once known. */
+  sessionId?: string
   unit?: { title?: string; url?: string }
   type?: string
   mode?: string
-  status?: string
-  pr?: number
+  skill?: string
+  cwd?: string
+  /** Where the session runs; only `local` is supported. */
+  host?: string
+  branch?: string
   base?: string
+  head?: string
+  pr?: number
+  repo?: string
+  /** planned, running, blocked, done, retired or failed. */
+  status?: string
   note?: string
+  /** What the worker last reported as evidence with `team_report`. */
+  evidence?: string
 }
+
+/** A question only the human can answer, kept until it is resolved. */
+export type RosterDecision = { id: string; text: string; askedAt: string; askedBy: string }
 
 export type Roster = {
   slug: string
+  /** 1: written by hand (0.3); 2: written by the plugin's team tools. */
+  version?: number
   coordinator: { name: string; sessionId?: string; goal?: string; source?: string }
+  approvedAt?: string | null
   closedAt?: string | null
+  /** The coordinator's short plan note, for a successor to pick up. */
+  plan?: string
+  decisions?: RosterDecision[]
   workers: RosterWorker[]
 }
 
