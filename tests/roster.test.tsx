@@ -170,3 +170,18 @@ test('team_promote hands the coordinator role to a worker', async ($, on) => {
   expect(fake.sent[0]?.to).toBe(REFUNDS)
   expect(fake.sent[0]?.text).toContain('You are now the coordinator')
 })
+
+test('a coordinator that hands over closes the pane it opened', async ($, on) => {
+  engine(on, COORDINATOR)
+  const closed: string[] = []
+  on('ui.close', (_, e) => {
+    closed.push(e.id)
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  await $.tool.call({ tool: 'mcp__coordinator__team_promote', member: 'refunds' })
+  // The next poll sees the role gone; /roster's refresh runs the same poll, but marks the pane as asked for.
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(closed).toEqual(['coordinator-roster'])
+})

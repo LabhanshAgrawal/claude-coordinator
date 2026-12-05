@@ -17,6 +17,8 @@ const view = atom({ plugin: 'coordinator', key: 'view' } as const, EMPTY, { shap
 const COORDINATOR_COLOR = 'purple'
 let colored = false
 let role = ''
+/** Whether the person opened the pane with /roster, rather than the coordinator role opening it. */
+let askedForPane = false
 
 /**
  * Tints this session once it coordinates an open team. `$.command.run` queues
@@ -39,8 +41,11 @@ async function refresh($: EngineInterface) {
     // A new role offers other tools: have the model's tool list asked for again.
     const now = seen.me ? `${seen.me.roster.slug}:${seen.me.role}` : ''
     if (now !== role) {
+      const wasCoordinator = role.endsWith(':coordinator')
       role = now
       await $.ui.invalidate('tool.offer')
+      // A coordinator that handed over or left closes the pane it opened; one /roster opened stays.
+      if (wasCoordinator && seen.me?.role !== 'coordinator' && !askedForPane) await $.ui.close({ id: PANE }).catch(() => undefined)
     }
     colorIfCoordinator($)
   } catch (err) {
@@ -100,6 +105,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'roster' }, async $ => {
     await refresh($)
+    askedForPane = true
     await $.ui.open({ id: PANE, title: TITLE })
     return { text: 'Roster pane opened.' }
   })
