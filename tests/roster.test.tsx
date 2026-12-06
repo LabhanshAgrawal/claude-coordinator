@@ -182,6 +182,8 @@ test('team_report refuses a note that is too long or names a PR, and records eve
   const refunds = fake.roster().workers.find(w => w.name === 'ENG-1401 refunds') as { prs?: number[]; note?: string }
   expect(refunds.prs).toEqual([412, 415])
   expect(refunds.note).toBe('green, waiting on re-approval')
+  // team_list shows every PR, the reported ones as well as the roster's first.
+  expect(JSON.stringify(await $.tool.call({ tool: 'mcp__coordinator__team_list' }))).toContain('feat/refunds · #412 #415 · green, waiting on re-approval')
 })
 
 test('the pane lists each worker’s PRs by state, and the stack in order', async ($, on) => {
