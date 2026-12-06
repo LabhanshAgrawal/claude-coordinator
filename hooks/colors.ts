@@ -1,11 +1,11 @@
-// Each member's color: the same in the agent view (its session's /color) and in the pane.
+// Each member's color in the Roster pane: its row, its conversations, its messages.
 import type { Roster } from '../types'
 
-/** The session colors `/color` takes, purple left out: it marks the coordinator. */
+/** The workers' colors, named as `/color` names them; purple is left out: it marks the coordinator. */
 export const WORKER_COLORS = ['blue', 'green', 'yellow', 'orange', 'pink', 'cyan', 'red'] as const
 export type SessionColor = (typeof WORKER_COLORS)[number] | 'purple'
 
-/** How the pane draws each session color, close to the agent view's. */
+/** How the pane draws each color. */
 const INK: Record<SessionColor, string> = {
   purple: 'magenta',
   blue: 'blue',

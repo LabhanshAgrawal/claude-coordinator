@@ -368,10 +368,18 @@ test('members get colors: the coordinator purple, workers spread over the rest a
   expect(workers.map(w => memberColor(more, w.name))).toEqual(colors)
 })
 
-test('a worker takes its color in the agent view as a turn ends', async ($, on) => {
-  const fake = engine(on, REFUNDS)
+test("workers' colors show in the Roster pane, never on their sessions", async ($, on) => {
+  const worker = engine(on, REFUNDS)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.turn.complete({ answer: 'Done.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
-  const color = memberColor({ ...ROSTER, slug: 'payments-migration' } as never, 'ENG-1401 refunds')
-  expect(fake.ran).toContainEqual({ command: 'color', args: color })
+  expect(worker.ran.filter(r => r.command === 'color')).toEqual([])
+})
+
+test("the Roster pane draws each worker's name in its color", async ($, on) => {
+  engine(on, COORDINATOR)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const row = await ui.find({ type: 'Text', text: /^ENG-1401 refunds/ })
+  expect(JSON.stringify(row)).toMatch(/"color":"[^"]+"/)
+  await ui.unmount()
 })

@@ -2,7 +2,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Roster, RosterWorker } from '../types'
-import { memberColor } from './colors'
 import { channelAdd, channelArchive, channelCreate, channelLeave, channelList, channelPost, channelRead } from './channel-tools'
 import { changeRoster, coordinatorsDir, findSessionId, logMessage, poll, seen } from './store'
 import {
@@ -270,27 +269,18 @@ let composedRole = ''
 let toldRole = ''
 const roleKey = (me: Me) => `${me.roster.slug}:${me.role}:${me.name}`
 
-/** The session name and color this session last gave itself, so each is set once. */
+/** The session name this session last gave itself, so each name is set once. */
 let named = ''
-let colored = ''
 
 /**
  * Keeps this session's name the roster's: "<team>: coordinator" after a team_create
- * or a handover, a worker's name after the roster renames it. A worker also takes its
- * color (the pane draws its name in the same one); the coordinator's purple is set
- * where the pane opens. Names and colors are how people find the team in the agent view.
+ * or a handover, a worker's name after the roster renames it. Names are how people
+ * find the team in the agent view.
  */
 async function keepName($: EngineInterface, me: Me | undefined): Promise<void> {
-  if (!me) return
-  if (me.name !== named) {
-    named = me.name
-    await $.command.run({ command: 'rename', args: me.name }).catch(() => undefined)
-  }
-  const color = me.role === 'worker' ? memberColor(me.roster, me.name) : undefined
-  if (color && color !== colored) {
-    colored = color
-    await $.command.run({ command: 'color', args: color }).catch(() => undefined)
-  }
+  if (!me || me.name === named) return
+  named = me.name
+  await $.command.run({ command: 'rename', args: me.name }).catch(() => undefined)
 }
 
 export function registerTeam(on: On): void {
