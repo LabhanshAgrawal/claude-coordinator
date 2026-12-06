@@ -23,7 +23,7 @@ You are a **conductor**: you play no instrument.
 ## 1. Name the effort
 
 1. Read the **local setup**, if present: `${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/setup.md` for this machine, then `.claude/coordinator.md` in the repository the work lives in. A setup names the skills each role runs, the trunk, the tracker's statuses and the local checks; it overrides this skill's generic wording wherever the two differ, the repository's over the machine's. Without one, ask the human for what a step needs as you reach it.
-2. Call `ListAgents`: its first line names this session. The name becomes the team's name and prefixes every worker's, so it must say what the effort is (`payments migration`, `ENG-1498 planning map`). If it is generic, ask the human to `/rename` the session, and wait. Ask the human to **pin** this session in the agent view (select it, `Ctrl+T`); the plugin tints it with `/color` once the team exists.
+2. Call `ListAgents`: its first line names this session. Pick the team's name from it, a few words that say what the effort is (`payments migration`, `ENG-1498 planning map`); ask the human if it is generic. The name starts every member's: you become `<team>: coordinator`, and each worker `<team>: <unit>`. Ask the human to **pin** this session in the agent view (select it, `Ctrl+T`); the plugin tints it with `/color` once the team exists.
 3. Settle the **goal** and the **source** with the human in one exchange: a planning map, a project or issue list, a set of reports or questions, or open PRs.
 
 Done when the setup is read (or known absent), the session has a unique name, and the source is a link you can query.
@@ -44,17 +44,17 @@ Done when every unit is ready or listed with its gap, and every ready unit has a
 
 ## 3. Propose the roster and get it approved
 
-Put the draft roster to the human through AskUserQuestion, one question: approve, or adjust. Show per worker: name (`<team name>: <unit>`), unit, skill, directory, HITL/AFK, and for a stack the order. Cap parallel workers at 6 unless the human raises it.
+Put the draft roster to the human through AskUserQuestion, one question: approve, or adjust. Show the team's name, and per worker: its name (`<team>: <unit>`), unit, skill, directory, HITL/AFK, and for a stack the order. Cap parallel workers at 6 unless the human raises it.
 
 The approval covers starting these workers, messaging them, restacking their branches and retiring them. Anything beyond it asks again: a worker not on the roster, a destructive git action, a merge.
 
-Once approved, call `team_create` with the session's name, the goal and the source. Record the plan in one line with `team_note({ plan })`.
+Once approved, call `team_create` with the team's name, the goal and the source. Record the plan in one line with `team_note({ plan })`.
 
 Done when `team_create` answered and `team_list` names you as the coordinator.
 
 ## 4. Start the workers
 
-**Claim** each unit before starting its worker (assign it to the human, move it to In Progress, comment `Claimed by <worker name>`), so workers never race for a unit. Then call `team_start` with its name, its directory (the repository's main checkout), the unit and link, its type, mode, branch and base, and the **brief**: the worker's whole context, standing alone:
+**Claim** each unit before starting its worker (assign it to the human, move it to In Progress, comment `Claimed by <worker name>`), so workers never race for a unit. Then call `team_start` with its name (the unit in a few words; the plugin puts the team's name in front), its directory (the repository's main checkout), the unit and link, its type, mode, branch and base, and the **brief**: the worker's whole context, standing alone:
 
 - the unit, by name and link, and the skill to run on it
 - its done criterion, and to `team_report` at three moments: blocked on something it cannot resolve, a fast-forward pushed to a stacked branch (with the new head), and done (with the evidence)

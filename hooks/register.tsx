@@ -6,6 +6,7 @@ import { prKey, prsOf, repoOf, stackLines } from './prs'
 import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
 import { conversations, localTime, shortName } from './dms'
 import { poll, seen } from './store'
+import { teamName } from './team'
 import { registerTeam, registerTools } from './tools'
 
 const PANE = 'coordinator-roster'
@@ -262,7 +263,7 @@ export const register: Register = on => {
           const nameWidth = Math.max(8, Math.min(Math.max(...r.workers.map(w => w.name.length)), cols - fixed))
           return (
             <Box key={r.slug} flexDirection="column" marginBottom={1}>
-              <Text bold>{r.coordinator.name}</Text>
+              <Text bold>{teamName(r)}</Text>
               {r.coordinator.goal && <Text dimColor>{r.coordinator.goal}</Text>}
               <Text dimColor>
                 {r.workers.length} workers · {count('working') + count('busy')} working · {count('blocked') + count('waiting')} need you · {count('gone')} gone

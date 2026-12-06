@@ -32,6 +32,8 @@ export type RosterDecision = { id: string; text: string; askedAt: string; askedB
 
 export type Roster = {
   slug: string
+  /** The team's name, which starts every member's session name ("payments migration: refunds"). */
+  team?: string
   /** 1: written by hand (0.3); 2: written by the plugin's team tools. */
   version?: number
   coordinator: { name: string; sessionId?: string; goal?: string; source?: string }
