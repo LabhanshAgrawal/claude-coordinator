@@ -4,7 +4,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { PrInfo, Roster, RosterView, RosterWorker } from '../types'
 import { prKey, prsOf, repoOf, stackLines } from './prs'
 import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
-import { conversations, localTime, shortName } from './dms'
+import { inkColor } from './colors'
+import { conversations, localTime, shortName, type Conversation } from './dms'
 import { poll, seen } from './store'
 import { teamName } from './team'
 import { registerTeam, registerTools } from './tools'
@@ -27,6 +28,11 @@ const tab = atom({ plugin: 'coordinator', key: 'tab' } as const, 'roster', { sha
 /** The conversation open in the DMs tab, or '' for the list. */
 const dmThread = atom({ plugin: 'coordinator', key: 'dmThread' } as const, '', { shape: 'dm-1' })
 const posted = atom({ plugin: 'coordinator', key: 'posted' } as const, 0, { shape: 'posted-1' })
+
+/** A conversation member's full name, from the short one the list shows. */
+function fullOf(c: Conversation, short: string): string {
+  return c.messages.flatMap(m => [m.from, m.to]).find(n => n === short || n.endsWith(`: ${short}`) || n.endsWith(` ${short}`)) ?? short
+}
 
 /** What the person's posts from the pane are signed with. */
 let human = 'you'
@@ -191,7 +197,7 @@ export const register: Register = on => {
             {convs.length === 0 && <Text dimColor>No direct messages yet.</Text>}
             {convs.map(c => (
               <Button key={`dm-${c.key}`} plain onPress={() => void update($, dmThread, () => c.key)}>
-                {c.a} ↔ {c.b}
+                <Text color={inkColor(focus, fullOf(c, c.a), human)}>{c.a}</Text> ↔ <Text color={inkColor(focus, fullOf(c, c.b), human)}>{c.b}</Text>
                 <Text dimColor>
                   {'  '}
                   {c.messages.length} · {localTime(c.messages.at(-1)?.at ?? '')}
@@ -208,26 +214,42 @@ export const register: Register = on => {
           <Button key="dm-back" plain dimColor onPress={() => void update($, dmThread, () => '')}>
             ← {open.a} ↔ {open.b}
           </Button>
-          {open.messages.slice(-rows).map((m, i) => (
-            <Text key={`m${i}`} wrap="wrap">
-              <Text dimColor>{localTime(m.at)} </Text>
-              <Text bold>{shortName(focus, m.from)}</Text>: {m.text}
-            </Text>
+          {open.messages.slice(-rows).map((m, i, all) => (
+            <Box key={`m${i}`} flexDirection="column" marginTop={i > 0 && all[i - 1]?.from !== m.from ? 1 : 0}>
+              {all[i - 1]?.from !== m.from && (
+                <Text>
+                  <Text bold color={inkColor(focus, m.from, human)}>
+                    {shortName(focus, m.from)}
+                  </Text>
+                  <Text dimColor> {localTime(m.at)}</Text>
+                </Text>
+              )}
+              <Text wrap="wrap">{m.text}</Text>
+            </Box>
           ))}
         </Box>
       )
     }
 
     if (current !== 'roster') {
-      const lines = (await readPosts($, focus?.slug, current, rows)).posts.map(p => `${localTime(p.at)} ${focus ? shortName(focus, p.from) : p.from}: ${p.text}`)
+      // A chat: each sender's run of posts under its name in its color, a blank line between runs.
+      const posts = (await readPosts($, focus?.slug, current, rows)).posts
       return (
         <Box flexDirection="column">
           {tabBar}
-          {lines.length === 0 && <Text dimColor>No messages yet.</Text>}
-          {lines.map((l, i) => (
-            <Text key={`m${i}`} wrap="wrap">
-              {l}
-            </Text>
+          {posts.length === 0 && <Text dimColor>No messages yet.</Text>}
+          {posts.map((p, i) => (
+            <Box key={`m${i}`} flexDirection="column" marginTop={i > 0 && posts[i - 1]?.from !== p.from ? 1 : 0}>
+              {posts[i - 1]?.from !== p.from && (
+                <Text>
+                  <Text bold color={inkColor(focus, p.from, human)}>
+                    {focus ? shortName(focus, p.from) : p.from}
+                  </Text>
+                  <Text dimColor> {localTime(p.at)}</Text>
+                </Text>
+              )}
+              <Text wrap="wrap">{p.text}</Text>
+            </Box>
           ))}
           {current !== 'dms' && (
             <Input
@@ -273,7 +295,7 @@ export const register: Register = on => {
                 return (
                   <Box key={w.id} flexDirection="column">
                     <Text>
-                      <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(STATE_WIDTH)}</Text> {fit(w.name, nameWidth)}
+                      <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(STATE_WIDTH)}</Text> <Text color={inkColor(r, w.name)}>{fit(w.name, nameWidth)}</Text>
                       {idWidth ? <Text dimColor> {(w.id ?? '').padEnd(idWidth)}</Text> : null}
                       {prsOf(w).map(n => (
                         <Text key={`pr${n}`} {...PR_STYLE[prState(w, n) ?? 'OPEN']}>
