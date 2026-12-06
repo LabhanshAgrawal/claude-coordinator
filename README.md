@@ -14,7 +14,7 @@ Answer `y` to add the marketplace, then pick the user scope.
 
 ## Use
 
-- `/coordinator:coordinate <goal and source>` starts a coordinator in the current session: it names the effort, checks which units are ready, proposes a roster for you to approve once, then starts workers, watches them, restacks dependent PRs, and retires finished workers.
+- `/coordinator:coordinate <goal and source>` starts a coordinator in the current session: it names the effort, checks which units are ready, proposes a roster for you to approve once, then starts workers, watches them, builds and merges stacks of dependent PRs (the workers restack their own layers), and retires finished workers.
 
 ## Teams
 
@@ -32,7 +32,7 @@ The plugin keeps each team's relationships in its roster and gives every member 
 
 **Channels.** Every team has `#team`. Any member can `channel_create` a side channel for related work and `channel_add` teammates, who are told its description and how many earlier posts it has; `channel_leave` leaves one, and only the coordinator can `channel_archive`. Every coordinator on the machine is in `#coordinators`, for cross-team issues; workers reach other teams through their coordinator. A `channel_post` is kept in the channel and pushed to every other member. The Roster pane has a tab per channel and one for direct messages, and you can post to a channel from it.
 
-Each member's system prompt names its team, role and tools. Workers can't start, stop or remove sessions, run `gh stack`, or push any branch but their own. Messages stay under 500 characters.
+Each member's system prompt names its team, role and tools. Workers can't start, stop or remove sessions, run `gh stack`, push any branch but their own, or force-push without a lease. Messages are sent only when needed and stay under 500 characters; a task done as asked is answered "Done.", with more only when something differed or went wrong.
 - `/roster` opens the Roster pane: in a coordinator session, its own workers; elsewhere, every open coordinator. It refreshes every 15 seconds. Each member has a color there: the coordinator purple, workers spread over seven others so neighbours differ. Rows, conversations and senders are drawn in it, and channels and DMs group each sender's run of messages under its colored name.
 - In the agent view (`claude agents`), a coordinator is tinted purple (the plugin runs `/color` in it), and `n:<coordinator slug>` lists its workers: each brief opens with `coordinator: <slug>`. Pin the coordinator with `Ctrl+T` to keep it at the top.
 
@@ -52,7 +52,7 @@ Name in it the skill each role runs (planning ticket, implement an issue, readin
 | Planning map tickets | resolves one ticket | queries the frontier, claims tickets, proposes new workers as tickets unblock |
 | Issues to PRs | implements one issue to a green PR | checks readiness, finds coupled issues, stacks or sequences them |
 | Investigations | triages a report or researches a question | collects verdicts and follow-ups |
-| Stacked PRs | owns its layer's content | builds, restacks and merges the stack bottom up |
+| Stacked PRs | owns its layer: rebases it onto the layer below, pushes it with a lease, posts its new head in the stack's channel | builds the stack and its channel, settles stuck conflicts, merges bottom up |
 
 The skill is in [`skills/coordinate/`](skills/coordinate): the steps in `SKILL.md`, the roster format in `roster.md`, per-type rules in `work-types.md`, and the stack procedure in `stacks.md`.
 

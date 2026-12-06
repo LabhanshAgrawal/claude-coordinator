@@ -221,8 +221,27 @@ test('a worker is refused coordinator tools, other branches and session commands
   expect(JSON.stringify(await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'x', brief: 'y', cwd: '/' }))).toContain('not yours')
   expect((await $.tool.call({ tool: 'Bash', command: 'git push origin feat/receipts' })).deny).toContain('Push only your own branch')
   expect((await $.tool.call({ tool: 'Bash', command: 'git fetch && claude stop 6dea818e' })).deny).toContain("coordinator's")
-  expect((await $.tool.call({ tool: 'Bash', command: 'gh stack push' })).deny).toContain('restacks')
-  expect((await $.tool.call({ tool: 'Bash', command: 'git push --force-with-lease origin feat/refunds' })).deny).toBeUndefined()
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh stack push' })).deny).toContain('git rebase --onto')
+  // A worker restacks its own layer: a rebase, then a push with a lease.
+  expect((await $.tool.call({ tool: 'Bash', command: 'git rebase --onto abc123 def456 && git push --force-with-lease origin feat/refunds' })).deny).toBeUndefined()
+  for (const force of ['git push --force origin feat/refunds', 'git push -f origin feat/refunds', 'git push origin +feat/refunds']) {
+    expect((await $.tool.call({ tool: 'Bash', command: force })).deny).toContain('--force-with-lease')
+  }
+})
+
+test('every member is told to message only when needed, and to answer a done task with "Done."', async ($, on) => {
+  engine(on, REFUNDS)
+  const contexts: Array<readonly string[] | undefined> = []
+  on('prompt.submit', (_, e) => {
+    contexts.push(e.context)
+    return { text: e.text }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'Go on.', wait: true, origin: { kind: 'composer' } } as Parameters<typeof $.prompt.submit>[0])
+  const line = contexts[0]?.join('\n') ?? ''
+  expect(line).toContain('Send a message only when someone needs it')
+  expect(line).toContain('reply "Done." and nothing more')
+  expect(line).toContain("post your new head in the stack's channel")
 })
 
 test("a new worker's first prompt ties its session to its roster entry", async ($, on) => {

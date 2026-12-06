@@ -30,7 +30,7 @@ Issues and code tickets with blocking edges between them. A ticket need not wait
 - **Stack on the blocker**: branch from the blocker's PR head, open the PR with that branch as its base, and say so in the body: `Stacked on #<pr> (<ticket>). Merge after it.` A second blocker's PR outside that base is `Also needs #<pr>`.
 - **Never** merge a PR, nor close a ticket while any blocker is open: the human closes tickets in dependency order.
 - **Stop** when the ticket needs a blocker's unmade decision or code that is in no PR: comment on the ticket, unassign it, and `team_report` it blocked.
-- **Coordinator**: knows the edges, so it starts a ticket's worker only once the ticket is takeable, tells each worker which PR to build on, and owns every restack when a lower PR changes or merges ([stacks.md](stacks.md)).
+- **Coordinator**: knows the edges, so it starts a ticket's worker only once the ticket is takeable, tells each worker which PR to build on, builds the stack and merges it; the workers restack themselves when a lower PR changes or merges ([stacks.md](stacks.md)).
 
 ## Investigation (`investigation`)
 
@@ -46,4 +46,4 @@ Issues and code tickets with blocking edges between them. A ticket need not wait
 - **Worker runs**: whatever produced the PR, or the PR's existing session, re-briefed.
 - **Mode**: AFK.
 - **Done**: the PR is merged.
-- **Coordinator**: owns the stack's shape, the shared-file conflicts and every restack; [stacks.md](stacks.md) holds the procedure and the worker rules.
+- **Coordinator**: owns the stack's shape, its channel, the shared-file conflicts a worker can't settle, and the merges; each worker restacks its own layer. [stacks.md](stacks.md) holds the procedure and the worker rules.
