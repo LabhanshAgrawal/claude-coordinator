@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { WORKER_COLORS, memberColor } from '../hooks/colors'
 
 const PANE = {
   plugin: 'coordinator',
@@ -351,4 +352,26 @@ test('a coordinator that hands over closes the pane it opened and drops its tint
     { command: 'color', args: 'purple' },
     { command: 'color', args: 'default' },
   ])
+})
+
+test('members get colors: the coordinator purple, workers spread over the rest and kept', async () => {
+  const workers = Array.from({ length: 13 }, (_, i) => ({ name: `team: unit ${i}`, id: `${i}`.padStart(8, '0'), status: 'running' }))
+  const roster = { slug: 'team', team: 'team', coordinator: { name: 'team: coordinator' }, workers }
+  expect(memberColor(roster, 'team: coordinator')).toBe('purple')
+  const colors = workers.map(w => memberColor(roster, w.name))
+  // Every color is used before any is used a third time; none is purple.
+  for (const c of WORKER_COLORS) expect(colors.filter(x => x === c).length).toBeGreaterThanOrEqual(1)
+  for (const c of WORKER_COLORS) expect(colors.filter(x => x === c).length).toBeLessThanOrEqual(2)
+  expect(colors).not.toContain('purple')
+  // A worker appended later leaves the others' colors as they were.
+  const more = { ...roster, workers: [...workers, { name: 'team: unit 13', id: '00000013', status: 'running' }] }
+  expect(workers.map(w => memberColor(more, w.name))).toEqual(colors)
+})
+
+test('a worker takes its color in the agent view as a turn ends', async ($, on) => {
+  const fake = engine(on, REFUNDS)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.complete({ answer: 'Done.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  const color = memberColor({ ...ROSTER, slug: 'payments-migration' } as never, 'ENG-1401 refunds')
+  expect(fake.ran).toContainEqual({ command: 'color', args: color })
 })

@@ -34,7 +34,7 @@ The plugin keeps each team's relationships in its roster and gives every member 
 
 Each member's system prompt names its team, role and tools. Workers can't start, stop or remove sessions, run `gh stack`, or push any branch but their own. Messages stay under 500 characters.
 - `/roster` opens the Roster pane: in a coordinator session, its own workers; elsewhere, every open coordinator. It refreshes every 15 seconds.
-- In the agent view (`claude agents`), a coordinator is tinted purple (the plugin runs `/color` in it), and `n:<coordinator slug>` lists its workers: each brief opens with `coordinator: <slug>`. Pin the coordinator with `Ctrl+T` to keep it at the top.
+- In the agent view (`claude agents`), a coordinator is tinted purple and each worker takes a color of its own (the plugin runs `/color` in each), spread so neighbours differ; the Roster pane draws every name in the same color, and channels and DMs show each sender's run of messages under its colored name. And `n:<coordinator slug>` lists its workers: each brief opens with `coordinator: <slug>`. Pin the coordinator with `Ctrl+T` to keep it at the top.
 
 ## Local setup
 

@@ -129,7 +129,11 @@ test('the pane has a tab per channel, and the person posts from it', async ($, o
 
   expect(fake.sent.map(s => s.to).sort()).toEqual([REFUNDS, RECEIPTS, INVOICES].sort())
   expect(fake.sent[0]?.text).toBe('[#team] labhansh: Hold merges until 3pm.')
-  expect((await ui.find({ type: 'Text', text: /labhansh: Hold merges until 3pm\./ }))?.text).toContain('Hold merges')
+  // The post shows under its sender's name; the person's name takes no team color.
+  expect(await ui.find({ type: 'Text', text: 'Hold merges until 3pm.' })).toBeDefined()
+  const sender = await ui.find({ type: 'Text', text: 'labhansh' })
+  expect(sender).toBeDefined()
+  expect(JSON.stringify(sender)).not.toContain('"color"')
   await ui.unmount()
 })
 
@@ -162,10 +166,13 @@ test('the DMs tab lists conversations without reports, and opens one as a chat',
   expect(rows[1]).toContain('ENG-1401 refunds ↔ coordinator  2 · ')
 
   await ui.press({ key: `dm-ENG-1401 refunds\u0000coordinator` })
-  const chat = (await ui.findAll({ type: 'Text', text: /: (Rebase|Done|working)/ })).map(t => t.text)
-  expect(chat.some(t => t.endsWith('coordinator: Rebase on develop, please.'))).toBe(true)
-  expect(chat.some(t => t.endsWith('ENG-1401 refunds: Done; pushed b914d06.'))).toBe(true)
-  expect(chat.some(t => t.includes('working: green'))).toBe(false)
+  const texts = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  expect(texts).toContain('Rebase on develop, please.')
+  expect(texts).toContain('Done; pushed b914d06.')
+  expect(texts.some(t => t.includes('working: green'))).toBe(false)
+  // Each sender's name heads its messages, in its color: the coordinator purple.
+  expect(JSON.stringify(await ui.find({ type: 'Text', text: 'coordinator' }))).toContain('magenta')
+  expect(JSON.stringify(await ui.find({ type: 'Text', text: 'ENG-1401 refunds' }))).toMatch(/"color":"[^"]+"/)
   await ui.unmount()
 })
 
