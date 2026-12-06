@@ -157,6 +157,7 @@ export function handover(roster: Roster, live: Record<string, string>, from: str
     roster.plan ? `Plan: ${roster.plan}` : '',
     decisions.length ? `Open decisions for the user:\n${decisions.join('\n')}` : 'No open decisions for the user.',
     `Workers:\n${listLines(roster, live).join('\n')}`,
+    'Ask the human to pin you in the agent view (Ctrl+T) and unpin the previous coordinator: the whole team wears one color, and the pin is how they find you.',
     'Earlier messages are under the team folder in dms/. Run /coordinator:coordinate to load the skill, then continue from step 5 (Watch).',
   ]
     .filter(Boolean)

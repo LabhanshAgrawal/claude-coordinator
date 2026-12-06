@@ -1,5 +1,10 @@
-// Each member's color in the Roster pane: its row, its conversations, its messages.
+// Colors: a team's, which every member's session takes in the agent view, and each
+// member's own in the Roster pane (its row, its conversations, its messages).
 import type { Roster } from '../types'
+import { teamName } from './team'
+
+/** Every color `/color` takes: a team takes one, and all its sessions wear it. */
+export const SESSION_COLORS = ['purple', 'blue', 'green', 'yellow', 'orange', 'pink', 'cyan', 'red'] as const
 
 /** The workers' colors, named as `/color` names them; purple is left out: it marks the coordinator. */
 export const WORKER_COLORS = ['blue', 'green', 'yellow', 'orange', 'pink', 'cyan', 'red'] as const
@@ -53,6 +58,27 @@ export function memberColor(roster: Roster, name: string): SessionColor | undefi
     taken.set(color, (taken.get(color) ?? 0) + 1)
   }
   return color
+}
+
+/** A team's color: the one chosen when it was created, else the one its name hashes to (teams before 0.9). */
+export function teamColor(roster: Pick<Roster, 'color' | 'team' | 'coordinator'>): string {
+  return roster.color ?? (SESSION_COLORS[hash(teamName(roster)) % SESSION_COLORS.length] as string)
+}
+
+/**
+ * The color for a new team: the least worn by the teams open now, starting the search
+ * from the one its name hashes to, so two teams share a color only once all eight are taken.
+ */
+export function pickTeamColor(open: Roster[], team: string): string {
+  const worn = new Map<string, number>()
+  for (const r of open) if (!r.closedAt) worn.set(teamColor(r), (worn.get(teamColor(r)) ?? 0) + 1)
+  const fewest = Math.min(...SESSION_COLORS.map(c => worn.get(c) ?? 0))
+  const start = hash(team) % SESSION_COLORS.length
+  for (let k = 0; k < SESSION_COLORS.length; k++) {
+    const c = SESSION_COLORS[(start + k) % SESSION_COLORS.length] as string
+    if ((worn.get(c) ?? 0) === fewest) return c
+  }
+  return SESSION_COLORS[start] as string
 }
 
 /** The color the pane draws a member's name in; none without a team, or for the person (`human`). */

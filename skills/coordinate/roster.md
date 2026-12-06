@@ -12,6 +12,7 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 {
   "version": 2,
   "team": "payments migration",
+  "color": "blue",
   "coordinator": {
     "name": "payments migration: coordinator",
     "sessionId": "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
@@ -47,6 +48,7 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 ```
 
 - `team`: the team's name. It starts every member's session name: the coordinator is `<team>: coordinator`, a worker `<team>: <unit>`; each session renames itself to its roster name as a turn ends. Rosters before 0.7 have none, and their coordinator's name stands in.
+- `color`: the team's color, chosen at `team_create` as the one the open teams wear least. Every member's session takes it with `/color`, so a team reads as one group in the agent view; the coordinator is the pinned one.
 - `coordinator.sessionId`: the coordinator's session. `team_promote` replaces it, and "coordinator" in `team_message` resolves to it at send time.
 - `id`: the short id `claude --bg` printed, the first 8 characters of `sessionId`; the key `claude agents --json`, `attach`, `logs`, `stop` and `rm` take. `sessionId` is filled when the worker first runs under the plugin.
 - `type`: `wayfinder`, `pr`, `investigation`, or `stack` (a PR in a stack; `base` then names the layer below). `mode`: `AFK` or `HITL`.

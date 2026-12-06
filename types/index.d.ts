@@ -34,6 +34,8 @@ export type Roster = {
   slug: string
   /** The team's name, which starts every member's session name ("payments migration: refunds"). */
   team?: string
+  /** The team's color, which every member's session takes in the agent view (`/color`). */
+  color?: string
   /** 1: written by hand (0.3); 2: written by the plugin's team tools. */
   version?: number
   coordinator: { name: string; sessionId?: string; goal?: string; source?: string }
