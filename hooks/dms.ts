@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Roster } from '../types'
 import { coordinatorsDir, type Logged } from './store'
+import { teamName } from './team'
 
 /** A report from before 0.6.3, which logged no kind: a status line a worker sent its coordinator. */
 const OLD_REPORT = /^(working|blocked|done): /
@@ -19,7 +20,10 @@ export function isReport(m: Logged, roster: Roster): boolean {
 export function shortName(roster: Roster, name: string): string {
   const coord = roster.coordinator.name
   if (name === coord) return 'coordinator'
-  let short = name.startsWith(`${coord}: `) ? name.slice(coord.length + 2) : name
+  const prefix = [`${teamName(roster)}: `, `${coord}: `].find(p => name.startsWith(p))
+  let short = prefix ? name.slice(prefix.length) : name
+  // A named team's members all start with its name: nothing more to strip.
+  if (roster.team) return short.trim() || name
   const names = roster.workers.map(w => w.name)
   const words = (s: string) => s.toLowerCase().split(/\s+/)
   const common = names.length > 1 ? words(names[0] ?? '').filter(word => names.every(n => words(n).includes(word))) : []

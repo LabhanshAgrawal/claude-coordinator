@@ -12,10 +12,12 @@ import {
   header,
   isSession,
   listLines,
+  memberName,
   parseBgId,
   parseHeader,
   promptSection,
   resolve,
+  teamName,
   workerGuard,
   type Me,
 } from './team'
@@ -35,7 +37,7 @@ const SPECS = [
     description: 'Creates a team with this session as its coordinator, once the user approved the roster: writes its roster file. Then add workers with team_start.',
     inputSchema: {
       type: 'object',
-      properties: { name: str("The team's name: this session's name"), goal: str('One line'), source: str('Link to the planning map, project or issue list') },
+      properties: { name: str('The team\'s name, e.g. "payments migration": it starts every member\'s session name, and you become "<name>: coordinator"'), goal: str('One line'), source: str('Link to the planning map, project or issue list') },
       required: ['name', 'goal'],
       additionalProperties: false,
     },
@@ -90,7 +92,7 @@ const SPECS = [
     inputSchema: {
       type: 'object',
       properties: {
-        name: str('Worker name: "<coordinator name>: <unit>"'),
+        name: str('The worker\'s part of its name, its unit in a few words ("refunds"); the team\'s name goes in front'),
         brief: str("The worker's whole context: unit, link, skill, done criterion, standing rules"),
         cwd: str('Absolute directory to start it in'),
         unit: str('Unit title'),
@@ -267,6 +269,20 @@ let composedRole = ''
 let toldRole = ''
 const roleKey = (me: Me) => `${me.roster.slug}:${me.role}:${me.name}`
 
+/** The session name this session last gave itself, so each name is set once. */
+let named = ''
+
+/**
+ * Keeps this session's name the roster's: "<team>: coordinator" after a team_create
+ * or a handover, a worker's name after the roster renames it. Names are how people
+ * find the team in the agent view.
+ */
+async function keepName($: EngineInterface, me: Me | undefined): Promise<void> {
+  if (!me || me.name === named) return
+  named = me.name
+  await $.command.run({ command: 'rename', args: me.name }).catch(() => undefined)
+}
+
 export function registerTeam(on: On): void {
   // Each role sees its tools only; a call re-checks the role.
   on('tool.offer', async ($, e, next) => {
@@ -303,6 +319,13 @@ export function registerTeam(on: On): void {
     return next({ ...e, context: [...(e.context ?? []), promptSection(me)] })
   })
 
+  // A command can't run while a turn is held, so the session takes its roster name as each turn ends.
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (!e.agentId) await keepName($, seen.me)
+    return done
+  })
+
   on('tool.call', { tool: 'Bash' }, ($, e, next) => {
     const me = seen.me
     if (me?.role !== 'worker') return next(e)
@@ -335,13 +358,14 @@ export function slugOf(name: string): string {
 
 async function createTeam($: EngineInterface, i: Input): Promise<Answer> {
   if (!seen.own) return no('This session has no id to coordinate from.')
-  const name = String(i.name).trim()
-  const slug = slugOf(name)
+  const team = String(i.name).trim().replace(/:\s*coordinator$/i, '')
+  const slug = slugOf(team)
   if (!slug) return no('Give the team a name.')
   const at = new Date(await $.clock.now()).toISOString()
   const roster = {
     version: 2,
-    coordinator: { name, sessionId: seen.own, goal: String(i.goal), ...(i.source ? { source: String(i.source) } : {}) },
+    team,
+    coordinator: { name: `${team}: coordinator`, sessionId: seen.own, goal: String(i.goal), ...(i.source ? { source: String(i.source) } : {}) },
     approvedAt: at,
     closedAt: null,
     plan: '',
@@ -352,7 +376,7 @@ async function createTeam($: EngineInterface, i: Input): Promise<Answer> {
   if (!isSet) return no(`A team named ${slug} already exists. Pick another name.`)
   await poll($)
   await $.ui.invalidate('tool.offer')
-  return ok(`Team ${slug} created; you coordinate it. Start workers with team_start.`)
+  return ok(`Team ${slug} created; you coordinate it as ${roster.coordinator.name}. Start workers with team_start.`)
 }
 
 async function answerTool($: EngineInterface, tool: string, i: Input, me: Me): Promise<Answer> {
@@ -399,7 +423,7 @@ async function teamList(_$: EngineInterface, _i: Input, me: Me): Promise<Answer>
   const decisions = (r.decisions ?? []).map(d => `- [${d.id}] ${d.text}`)
   return ok(
     [
-      `Team ${r.coordinator.name} (${r.slug}). You are ${me.role === 'coordinator' ? 'its coordinator' : me.name}.`,
+      `Team ${teamName(r)} (${r.slug}). You are ${me.role === 'coordinator' ? 'its coordinator' : me.name}.`,
       `Coordinator: ${r.coordinator.name}`,
       `Workers:\n${listLines(r, seen.live).join('\n')}`,
       decisions.length ? `Waiting on the user:\n${decisions.join('\n')}` : '',
@@ -456,7 +480,7 @@ async function teamNote($: EngineInterface, i: Input, me: Me): Promise<Answer> {
 }
 
 async function teamStart($: EngineInterface, i: Input, me: Me): Promise<Answer> {
-  const name = String(i.name)
+  const name = memberName(me.roster, String(i.name))
   const cwd = String(i.cwd)
   if (me.roster.workers.some(w => w.name === name && w.status !== 'retired')) return no(`${name} is already on the roster.`)
   const planned = await changeRoster($, me.roster.slug, r => {
@@ -546,7 +570,7 @@ async function teamCleanup($: EngineInterface, _i: Input, me: Me): Promise<Answe
   const onRoster = new Set([...me.roster.workers.map(w => w.id), (me.roster.coordinator.sessionId ?? '').slice(0, 8)])
   const sessions = JSON.parse(stdout) as Array<{ id?: string; name?: string; state?: string; kind?: string; pid?: number | null }>
   const stale = sessions.filter(
-    s => s.id && !onRoster.has(s.id) && s.name && (names.has(s.name) || s.name.startsWith(`${me.roster.coordinator.name}:`)) && (s.state === 'stopped' || (s.kind === 'background' && s.pid === null)),
+    s => s.id && !onRoster.has(s.id) && s.name && (names.has(s.name) || s.name.startsWith(`${teamName(me.roster)}:`) || s.name.startsWith(`${me.roster.coordinator.name}:`)) && (s.state === 'stopped' || (s.kind === 'background' && s.pid === null)),
   )
   if (!stale.length) return ok('Nothing to clean up.')
   const lines: string[] = []
@@ -579,9 +603,12 @@ async function teamPromote($: EngineInterface, i: Input, me: Me): Promise<Answer
   const keep = i.keepAsWorker === true
   const changed = await changeRoster($, me.roster.slug, r => {
     const old = r.coordinator
-    r.coordinator = { ...old, name: w.name, sessionId }
+    // A named team keeps "<team>: coordinator" for whoever holds the role; the one stepping down
+    // stays, if kept, as "<team>: previous coordinator". Older teams swap the names as they were.
+    r.coordinator = { ...old, name: r.team ? old.name : w.name, sessionId }
     r.workers = r.workers.filter(x => x.name !== w.name)
-    if (keep) r.workers.push({ name: old.name, id: seen.own.slice(0, 8), sessionId: seen.own, status: 'running', host: 'local' })
+    const stays = r.team ? memberName(r, 'previous coordinator') : old.name
+    if (keep) r.workers.push({ name: stays, id: seen.own.slice(0, 8), sessionId: seen.own, status: 'running', host: 'local' })
     return r
   })
   if (typeof changed === 'string') return no(changed)

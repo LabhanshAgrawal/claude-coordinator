@@ -79,6 +79,7 @@ function engine(on: On, own: string) {
   on('ui.invalidate', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
   on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: own } }))
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
   on('fs.exists', (_, e) => ({ value: [...disk.keys()].some(p => p === e.path || p.startsWith(`${e.path}/`)) }))
@@ -293,6 +294,28 @@ test("team_cleanup removes the team's stopped sessions the roster no longer name
   const cleaned = await $.tool.call({ tool: 'mcp__coordinator__team_cleanup' })
   expect(JSON.stringify(cleaned)).toContain('removed deadbeef (ENG-1401 refunds)')
   expect(fake.argvs.filter(a => a[1] === 'rm').map(a => a[2])).toEqual(['deadbeef'])
+})
+
+test("a new team's name starts every member's: the coordinator's, and each worker's", async ($, on) => {
+  const own = 'abcabcab-9999-4000-8000-000000000000'
+  const fake = engine(on, own)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const created = await $.tool.call({ tool: 'mcp__coordinator__team_create', name: 'checkout revamp', goal: 'New checkout' })
+  expect(JSON.stringify(created)).toContain('as checkout revamp: coordinator')
+  const roster = JSON.parse(fake.disk.get('/home/me/.claude/coordinators/checkout-revamp/roster.json') ?? '{}')
+  expect(roster.team).toBe('checkout revamp')
+  expect(roster.coordinator.name).toBe('checkout revamp: coordinator')
+  // The session takes its roster name as the turn ends, so the agent view groups the team by it.
+  await $.turn.complete({ answer: 'Created.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+  expect(fake.ran.some(r => r.command === 'rename' && r.args === 'checkout revamp: coordinator')).toBe(true)
+
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'cart', brief: 'Build the cart.', cwd: '/code' })
+  const start = fake.argvs.find(a => a[1] === '--bg')
+  expect(start?.slice(2, 4)).toEqual(['-n', 'checkout revamp: cart'])
+  // A name given whole keeps its one prefix.
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'checkout revamp: payment', brief: 'Pay.', cwd: '/code' })
+  expect(fake.argvs.filter(a => a[1] === '--bg').at(-1)?.slice(2, 4)).toEqual(['-n', 'checkout revamp: payment'])
 })
 
 test('team_promote hands the coordinator role to a worker', async ($, on) => {

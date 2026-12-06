@@ -11,8 +11,9 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 ```json
 {
   "version": 2,
+  "team": "payments migration",
   "coordinator": {
-    "name": "payments migration",
+    "name": "payments migration: coordinator",
     "sessionId": "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b",
     "goal": "Move checkout onto the new payments service",
     "source": "https://linear.app/acme/issue/ENG-1400"
@@ -21,11 +22,11 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
   "closedAt": null,
   "plan": "Refunds first; receipts stack on it.",
   "decisions": [
-    { "id": "dmi4x2k", "text": "Approve a $30 CodeRabbit review of #413?", "askedAt": "2026-12-05T12:00:00Z", "askedBy": "payments migration" }
+    { "id": "dmi4x2k", "text": "Approve a $30 CodeRabbit review of #413?", "askedAt": "2026-12-05T12:00:00Z", "askedBy": "payments migration: coordinator" }
   ],
   "workers": [
     {
-      "name": "payments migration: ENG-1401 refunds",
+      "name": "payments migration: refunds",
       "id": "08e480c2",
       "sessionId": "08e480c2-4b5a-6978-8a9b-0c1d2e3f4a5b",
       "unit": { "title": "ENG-1401 refunds", "url": "https://linear.app/acme/issue/ENG-1401" },
@@ -45,6 +46,7 @@ ${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/<slug>/roster.json
 }
 ```
 
+- `team`: the team's name. It starts every member's session name: the coordinator is `<team>: coordinator`, a worker `<team>: <unit>`; each session renames itself to its roster name as a turn ends. Rosters before 0.7 have none, and their coordinator's name stands in.
 - `coordinator.sessionId`: the coordinator's session. `team_promote` replaces it, and "coordinator" in `team_message` resolves to it at send time.
 - `id`: the short id `claude --bg` printed, the first 8 characters of `sessionId`; the key `claude agents --json`, `attach`, `logs`, `stop` and `rm` take. `sessionId` is filled when the worker first runs under the plugin.
 - `type`: `wayfinder`, `pr`, `investigation`, or `stack` (a PR in a stack; `base` then names the layer below). `mode`: `AFK` or `HITL`.
