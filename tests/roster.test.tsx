@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { WORKER_COLORS, memberColor } from '../hooks/colors'
+import { SESSION_COLORS, WORKER_COLORS, memberColor, pickTeamColor, teamColor } from '../hooks/colors'
 
 const PANE = {
   plugin: 'coordinator',
@@ -31,6 +31,9 @@ const ROSTER = {
     { name: 'ENG-1399 webhooks', id: 'aaaaaaaa', status: 'retired' },
   ],
 }
+
+/** The color the team's sessions wear: its roster names none (before 0.9), so its name's hash. */
+const TEAM_COLOR = teamColor(ROSTER)
 
 const AGENTS = [
   { id: 'c0ffee00', sessionId: COORDINATOR, name: 'payments migration', state: 'working' },
@@ -163,8 +166,8 @@ test("a coordinator's pane shows each worker's live state, aligned", async ($, o
   expect(invoices).toContain('busy')
   expect((await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ }))?.text).toContain('retired')
   expect((await ui.find({ type: 'Text', text: /workers ·/ }))?.text).toBe('4 workers · 2 working · 1 need you · 0 gone')
-  // It coordinates this team, so it tints itself once.
-  expect(fake.ran).toEqual([{ command: 'color', args: 'purple' }])
+  // It is on this team, so it tints itself once, in the team's color.
+  expect(fake.ran).toEqual([{ command: 'color', args: TEAM_COLOR }])
   await ui.unmount()
 })
 
@@ -366,11 +369,22 @@ test('a coordinator that hands over closes the pane it opened and drops its tint
   // The next poll sees the role gone; /roster's refresh runs the same poll, but marks the pane as asked for.
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(closed).toEqual(['coordinator-roster'])
-  // It also takes back the purple it gave itself.
+  // It also takes back the team color it gave itself.
   expect(fake.ran).toEqual([
-    { command: 'color', args: 'purple' },
+    { command: 'color', args: TEAM_COLOR },
     { command: 'color', args: 'default' },
   ])
+})
+
+test('a new team takes the color the open teams wear least, and keeps it', async ($, on) => {
+  const fake = engine(on, 'abcabcab-9999-4000-8000-000000000000')
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__coordinator__team_create', name: 'checkout revamp', goal: 'New checkout' })
+  const roster = JSON.parse(fake.disk.get('/home/me/.claude/coordinators/checkout-revamp/roster.json') ?? '{}')
+  // payments migration is open and wears TEAM_COLOR, so the new team takes another.
+  expect(SESSION_COLORS).toContain(roster.color)
+  expect(roster.color).not.toBe(TEAM_COLOR)
+  expect(pickTeamColor([], 'checkout revamp')).toBe(pickTeamColor([], 'checkout revamp'))
 })
 
 test('members get colors: the coordinator purple, workers spread over the rest and kept', async () => {
@@ -387,11 +401,10 @@ test('members get colors: the coordinator purple, workers spread over the rest a
   expect(workers.map(w => memberColor(more, w.name))).toEqual(colors)
 })
 
-test("workers' colors show in the Roster pane, never on their sessions", async ($, on) => {
+test("a worker's session wears its team's color, as the coordinator's does", async ($, on) => {
   const worker = engine(on, REFUNDS)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await $.turn.complete({ answer: 'Done.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
-  expect(worker.ran.filter(r => r.command === 'color')).toEqual([])
+  expect(worker.ran.filter(r => r.command === 'color')).toEqual([{ command: 'color', args: TEAM_COLOR }])
 })
 
 test("the Roster pane draws each worker's name in its color", async ($, on) => {

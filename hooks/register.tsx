@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { PrInfo, Roster, RosterView, RosterWorker } from '../types'
 import { prKey, prsOf, repoOf, stackLines } from './prs'
 import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
-import { inkColor } from './colors'
+import { inkColor, teamColor } from './colors'
 import { conversations, localTime, shortName, type Conversation } from './dms'
 import { poll, seen } from './store'
 import { teamName } from './team'
@@ -52,34 +52,36 @@ async function humanPost($: EngineInterface, roster: Roster | undefined, channel
 }
 
 
-/** The tint `/color` gives a coordinator, so it stands out in the agent view. */
-const COORDINATOR_COLOR = 'purple'
 /** What `/color` takes to clear the session's color. */
 const DEFAULT_COLOR = 'default'
-let colored = false
+/** The team color this session last gave itself, or '' for none. */
+let colored = ''
 let role = ''
 /** Whether the person opened the pane with /roster, rather than the coordinator role opening it. */
 let askedForPane = false
 
 /**
- * Tints this session once it coordinates an open team. `$.command.run` queues
- * the command until the session is idle; it rejects while the session is
- * starting, so a rejection clears the flag and the next poll tries again.
+ * Tints this session with its team's color, coordinator and workers alike, so a team
+ * reads as one group in the agent view (the coordinator is the one pinned on top).
+ * `$.command.run` queues the command until the session is idle; it rejects while the
+ * session is starting, so a rejection clears the mark and the next poll tries again.
  */
-function colorIfCoordinator($: EngineInterface) {
-  if (colored || seen.me?.role !== 'coordinator') return
-  colored = true
-  void $.command.run({ command: 'color', args: COORDINATOR_COLOR }).catch(() => {
-    colored = false
+function colorAsMember($: EngineInterface) {
+  const color = seen.me ? teamColor(seen.me.roster) : ''
+  if (!color || color === colored) return
+  colored = color
+  void $.command.run({ command: 'color', args: color }).catch(() => {
+    colored = ''
   })
 }
 
-/** Takes back the tint this plugin gave, once the session stops coordinating. A color the person set stays. */
+/** Takes back the tint this plugin gave, once the session leaves its team. A color the person set stays. */
 function uncolor($: EngineInterface) {
   if (!colored) return
-  colored = false
+  const was = colored
+  colored = ''
   void $.command.run({ command: 'color', args: DEFAULT_COLOR }).catch(() => {
-    colored = true
+    colored = was
   })
 }
 
@@ -97,7 +99,7 @@ async function refresh($: EngineInterface) {
       // A coordinator that handed over or left closes the pane it opened; one /roster opened stays.
       if (wasCoordinator && seen.me?.role !== 'coordinator' && !askedForPane) await $.ui.close({ id: PANE }).catch(() => undefined)
     }
-    if (seen.me?.role === 'coordinator') colorIfCoordinator($)
+    if (seen.me) colorAsMember($)
     else uncolor($)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)

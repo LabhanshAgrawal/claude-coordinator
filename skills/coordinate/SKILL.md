@@ -23,7 +23,7 @@ You are a **conductor**: you play no instrument.
 ## 1. Name the effort
 
 1. Read the **local setup**, if present: `${CLAUDE_CONFIG_DIR:-~/.claude}/coordinators/setup.md` for this machine, then `.claude/coordinator.md` in the repository the work lives in. A setup names the skills each role runs, the trunk, the tracker's statuses and the local checks; it overrides this skill's generic wording wherever the two differ, the repository's over the machine's. Without one, ask the human for what a step needs as you reach it.
-2. Call `ListAgents`: its first line names this session. Pick the team's name from it, a few words that say what the effort is (`payments migration`, `ENG-1498 planning map`); ask the human if it is generic. The name starts every member's: you become `<team>: coordinator`, and each worker `<team>: <unit>`. Ask the human to **pin** this session in the agent view (select it, `Ctrl+T`); the plugin tints it with `/color` once the team exists.
+2. Call `ListAgents`: its first line names this session. Pick the team's name from it, a few words that say what the effort is (`payments migration`, `ENG-1498 planning map`); ask the human if it is generic. The name starts every member's: you become `<team>: coordinator`, and each worker `<team>: <unit>`. Ask the human to **pin** this session in the agent view (select it, `Ctrl+T`): once the team exists the plugin gives every member's session the team's color, so the pin on top is how the human tells you from your workers.
 3. Settle the **goal** and the **source** with the human in one exchange: a planning map, a project or issue list, a set of reports or questions, or open PRs.
 
 Done when the setup is read (or known absent), the session has a unique name, and the source is a link you can query.
