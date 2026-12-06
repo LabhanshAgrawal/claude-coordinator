@@ -1,6 +1,7 @@
 // The team tools, who is offered them, and the guard on what a worker runs.
 import type { EngineInterface, Register } from 'claude-code'
 
+import { pickTeamColor } from './colors'
 import type { Roster, RosterWorker } from '../types'
 import { channelAdd, channelArchive, channelCreate, channelLeave, channelList, channelPost, channelRead } from './channel-tools'
 import { changeRoster, coordinatorsDir, findSessionId, logMessage, poll, seen } from './store'
@@ -365,6 +366,7 @@ async function createTeam($: EngineInterface, i: Input): Promise<Answer> {
   const roster = {
     version: 2,
     team,
+    color: pickTeamColor(seen.rosters, team),
     coordinator: { name: `${team}: coordinator`, sessionId: seen.own, goal: String(i.goal), ...(i.source ? { source: String(i.source) } : {}) },
     approvedAt: at,
     closedAt: null,
@@ -376,7 +378,9 @@ async function createTeam($: EngineInterface, i: Input): Promise<Answer> {
   if (!isSet) return no(`A team named ${slug} already exists. Pick another name.`)
   await poll($)
   await $.ui.invalidate('tool.offer')
-  return ok(`Team ${slug} created; you coordinate it as ${roster.coordinator.name}. Start workers with team_start.`)
+  return ok(
+    `Team ${slug} created; you coordinate it as ${roster.coordinator.name}. Every member's session wears ${roster.color} in the agent view; ask the human to pin you (Ctrl+T) so you stay on top. Start workers with team_start.`,
+  )
 }
 
 async function answerTool($: EngineInterface, tool: string, i: Input, me: Me): Promise<Answer> {
