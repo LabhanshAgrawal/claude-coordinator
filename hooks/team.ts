@@ -1,5 +1,6 @@
 // The team model's pure logic: who a session is, whom a name means, what a worker may run.
 import type { Roster, RosterWorker } from '../types'
+import { prsOf } from './prs'
 
 /** A team message's length cap: say one fact or one ask, and link the rest. */
 export const MAX_MESSAGE = 500
@@ -153,7 +154,9 @@ export function promptSection(me: Me): string {
 export function listLines(roster: Roster, live: Record<string, string>): string[] {
   return roster.workers.map(w => {
     const state = w.status === 'retired' || w.status === 'failed' ? w.status : (live[w.sessionId ?? w.id] ?? live[w.id] ?? 'gone')
-    const bits = [w.unit?.title && w.unit.title !== w.name ? w.unit.title : '', w.branch ?? '', w.pr ? `#${w.pr}` : '', w.note ?? ''].filter(Boolean)
+    // Every PR the worker owns: `prs` from team_report, and `pr` from rosters before 0.5.
+    const prs = prsOf(w).map(n => `#${n}`).join(' ')
+    const bits = [w.unit?.title && w.unit.title !== w.name ? w.unit.title : '', w.branch ?? '', prs, w.note ?? ''].filter(Boolean)
     return `- ${w.name} [${w.id}] ${w.status ?? 'running'}/${state}${bits.length ? `: ${bits.join(' · ')}` : ''}`
   })
 }
