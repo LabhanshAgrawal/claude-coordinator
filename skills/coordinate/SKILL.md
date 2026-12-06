@@ -1,6 +1,6 @@
 ---
 name: coordinate
-description: Run this session as a coordinator: split a body of work into units, start one background worker session per unit, and steer them to done through the team tools, a roster and restacks.
+description: Run this session as a coordinator: split a body of work into units, start one background worker session per unit, and steer them to done through the team tools, a roster and channels.
 disable-model-invocation: true
 ---
 
@@ -46,7 +46,7 @@ Done when every unit is ready or listed with its gap, and every ready unit has a
 
 Put the draft roster to the human through AskUserQuestion, one question: approve, or adjust. Show the team's name, and per worker: its name (`<team>: <unit>`), unit, skill, directory, HITL/AFK, and for a stack the order. Cap parallel workers at 6 unless the human raises it.
 
-The approval covers starting these workers, messaging them, restacking their branches and retiring them. Anything beyond it asks again: a worker not on the roster, a destructive git action, a merge.
+The approval covers starting these workers, messaging them, building their stacks and retiring them. Anything beyond it asks again: a worker not on the roster, a destructive git action, a merge.
 
 Once approved, call `team_create` with the team's name, the goal and the source. Record the plan in one line with `team_note({ plan })`.
 
@@ -57,7 +57,7 @@ Done when `team_create` answered and `team_list` names you as the coordinator.
 **Claim** each unit before starting its worker (assign it to the human, move it to In Progress, comment `Claimed by <worker name>`), so workers never race for a unit. Then call `team_start` with its name (the unit in a few words; the plugin puts the team's name in front), its directory (the repository's main checkout), the unit and link, its type, mode, branch and base, and the **brief**: the worker's whole context, standing alone:
 
 - the unit, by name and link, and the skill to run on it
-- its done criterion, and to `team_report` at three moments: blocked on something it cannot resolve, a fast-forward pushed to a stacked branch (with the new head), and done (with the evidence)
+- its done criterion, and to `team_report` at two moments: blocked on something it cannot resolve, and done (with the evidence)
 - the effort's standing rules: from [work-types.md](work-types.md) for its type, and for a stacked PR the worker rules in [stacks.md](stacks.md)
 
 `team_start` adds the worker to the roster, starts it with `claude --bg`, and opens its brief with the team's tag, so `n:<slug>` in the agent view lists the team's workers. The plugin ties the session to its roster entry at its first prompt, and offers it the worker tools.
@@ -70,8 +70,8 @@ Done when every approved worker is `running` in `team_list`, and reachable from 
 
 Arm a Monitor on `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/watch-workers.sh <roster path>`. It prints one line per change in a worker's live state; re-arm it whenever it expires. Act on each event and each report as it lands:
 
-- **blocked**: read `claude logs <id>`. A permission prompt or a HITL question is the human's: tell them which worker and what it asks, and record it with `team_note({ decide })`. Anything you can settle (a fact, a decision already made, a restack), answer with `team_message`.
-- **a fast-forward on a stacked branch**: restack the layers above ([stacks.md](stacks.md)) and tell each moved worker its new head.
+- **blocked**: read `claude logs <id>`. A permission prompt or a HITL question is the human's: tell them which worker and what it asks, and record it with `team_note({ decide })`. Anything you can settle (a fact, a decision already made, a stack conflict), answer with `team_message`.
+- **a stack moving**: its workers restack themselves and post each new head in the stack's channel ([stacks.md](stacks.md)). Read the channel; step in only for a layer that is stuck.
 - **done**: check the done criterion yourself (the PR is merged, the ticket closed with its resolution, the verdict posted). Then retire it (step 7).
 - **gone** (`running` on the roster, no live session), or a worker that lost its name: restart it (step 6).
 - **old sessions in the agent view** (stopped ones a restart replaced, entries with no process): `team_cleanup` removes those the roster no longer names.
