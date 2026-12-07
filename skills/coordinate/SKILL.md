@@ -71,7 +71,7 @@ Done when every approved worker is `running` in `team_list`, and reachable from 
 Arm a Monitor on `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/watch-workers.sh <roster path>`. It prints one line per change in a worker's live state; re-arm it whenever it expires. Act on each event and each report as it lands:
 
 - **blocked**: read `claude logs <id>`. A permission prompt or a HITL question is the human's: tell them which worker and what it asks, and record it with `team_note({ decide })`. Anything you can settle (a fact, a decision already made, a stack conflict), answer with `team_message`.
-- **a stack moving**: its workers restack themselves and post each new head in the stack's channel ([stacks.md](stacks.md)). Read the channel; step in only for a layer that is stuck.
+- **PRs moving**: the plugin watches every worker's PRs and sends each worker what changed on its own (reviews, comments, failing checks, conflicts, merges, a base that moved), and each worker's checkout follows a branch GitHub rebased ([stacks.md](stacks.md)). Relay none of it; step in only for a worker that stays blocked or behind.
 - **done**: check the done criterion yourself (the PR is merged, the ticket closed with its resolution, the verdict posted). Then retire it (step 7).
 - **gone** (`running` on the roster, no live session), or a worker that lost its name: restart it (step 6).
 - **old sessions in the agent view** (stopped ones a restart replaced, entries with no process): `team_cleanup` removes those the roster no longer names.

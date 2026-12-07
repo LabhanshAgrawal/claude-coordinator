@@ -15,7 +15,54 @@ export function repoOf(roster: Roster, w: RosterWorker): string | undefined {
   return w.repo ?? roster.workers.find(x => x.repo)?.repo
 }
 
-/** One GraphQL call per repository for the state, title and branches of each PR the rosters name. */
+/** What the pane and the PR watch read of a PR. */
+const PR_FIELDS = [
+  'number state title baseRefName headRefName baseRefOid headRefOid mergeable author { login }',
+  'commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }',
+  'reviews(last: 10) { nodes { author { login } state submittedAt } }',
+  'comments(last: 10) { nodes { author { login } createdAt } }',
+  'reviewThreads(last: 30) { nodes { comments(last: 1) { nodes { author { login } createdAt } } } }',
+].join(' ')
+
+type Login = { login?: string } | null
+type RawPr = {
+  number: number
+  state: PrInfo['state']
+  title: string
+  baseRefName: string
+  headRefName: string
+  baseRefOid?: string
+  headRefOid?: string
+  mergeable?: PrInfo['mergeable']
+  author?: Login
+  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } }> }
+  reviews?: { nodes?: Array<{ author?: Login; state?: string; submittedAt?: string }> }
+  comments?: { nodes?: Array<{ author?: Login; createdAt?: string }> }
+  reviewThreads?: { nodes?: Array<{ comments?: { nodes?: Array<{ author?: Login; createdAt?: string }> } }> }
+}
+
+export function toPrInfo(p: RawPr): PrInfo {
+  const by = (a?: Login) => a?.login ?? 'someone'
+  return {
+    number: p.number,
+    state: p.state,
+    title: p.title,
+    base: p.baseRefName,
+    head: p.headRefName,
+    baseOid: p.baseRefOid,
+    headOid: p.headRefOid,
+    author: p.author?.login,
+    mergeable: p.mergeable,
+    checks: p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state,
+    reviews: (p.reviews?.nodes ?? []).map(r => ({ by: by(r.author), at: r.submittedAt ?? '', state: r.state })),
+    comments: [
+      ...(p.comments?.nodes ?? []).map(c => ({ by: by(c.author), at: c.createdAt ?? '' })),
+      ...(p.reviewThreads?.nodes ?? []).flatMap(t => (t.comments?.nodes ?? []).map(c => ({ by: by(c.author), at: c.createdAt ?? '' }))),
+    ],
+  }
+}
+
+/** One GraphQL call per repository for each PR the rosters name: its state, branches, checks, reviews and comments. */
 export async function fetchPrs($: EngineInterface, rosters: Roster[]): Promise<Record<string, PrInfo>> {
   const byRepo = new Map<string, Set<number>>()
   for (const r of rosters) {
@@ -30,15 +77,13 @@ export async function fetchPrs($: EngineInterface, rosters: Roster[]): Promise<R
   for (const [repo, numbers] of byRepo) {
     const [owner, name] = repo.split('/')
     if (!owner || !name) continue
-    const fields = [...numbers].map(n => `p${n}: pullRequest(number: ${n}) { number state title baseRefName headRefName }`).join(' ')
+    const fields = [...numbers].map(n => `p${n}: pullRequest(number: ${n}) { ${PR_FIELDS} }`).join(' ')
     const query = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields} } }`
     const { exitCode, stdout } = await $.process.run(['gh', 'api', 'graphql', '-f', `query=${query}`], { timeoutMs: 30_000 })
     if (exitCode !== 0) continue
     try {
-      const prs = (JSON.parse(stdout) as { data?: { repository?: Record<string, { number: number; state: PrInfo['state']; title: string; baseRefName: string; headRefName: string } | null> } }).data?.repository ?? {}
-      for (const p of Object.values(prs)) {
-        if (p) out[prKey(repo, p.number)] = { number: p.number, state: p.state, title: p.title, base: p.baseRefName, head: p.headRefName }
-      }
+      const prs = (JSON.parse(stdout) as { data?: { repository?: Record<string, RawPr | null> } }).data?.repository ?? {}
+      for (const p of Object.values(prs)) if (p) out[prKey(repo, p.number)] = toPrInfo(p)
     } catch {
       // gh answered something other than JSON: keep the last known states.
     }

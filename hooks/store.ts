@@ -6,7 +6,15 @@ import { fetchPrs } from './prs'
 import { whoAmI, type Me } from './team'
 
 /** What the last poll found, for the hooks that answer between polls. */
-export const seen: { rosters: Roster[]; live: Record<string, string>; prs: Record<string, PrInfo>; own: string; me?: Me } = {
+export const seen: {
+  rosters: Roster[]
+  live: Record<string, string>
+  prs: Record<string, PrInfo>
+  /** The PRs as they stood before the last fetch, until the PR watch takes them. */
+  prsBefore?: Record<string, PrInfo>
+  own: string
+  me?: Me
+} = {
   rosters: [],
   live: {},
   prs: {},
@@ -63,7 +71,9 @@ export async function poll($: EngineInterface): Promise<void> {
   seen.me = whoAmI(rosters, seen.own)
   if (++pollsSincePrs >= 4) {
     pollsSincePrs = 0
+    const before = seen.prs
     seen.prs = { ...seen.prs, ...(await fetchPrs($, rosters).catch(() => ({}))) }
+    seen.prsBefore = before
   }
 }
 

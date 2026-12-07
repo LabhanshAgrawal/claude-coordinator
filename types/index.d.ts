@@ -47,8 +47,28 @@ export type Roster = {
   workers: RosterWorker[]
 }
 
-/** A PR as GitHub reports it, for the pane's PR column and stack. */
-export type PrInfo = { number: number; state: 'OPEN' | 'MERGED' | 'CLOSED'; title: string; base: string; head: string }
+/** Someone's review or comment on a PR, as the PR watch compares it between fetches. */
+export type PrActivity = { by: string; at: string; state?: string }
+
+/** A PR as GitHub reports it: for the pane's PR column and stack, and for the coordinator's PR watch. */
+export type PrInfo = {
+  number: number
+  state: 'OPEN' | 'MERGED' | 'CLOSED'
+  title: string
+  base: string
+  head: string
+  /** The commits the base and head branches point at. */
+  baseOid?: string
+  headOid?: string
+  /** Who opened it: the worker's replies come from this account, so the watch skips them. */
+  author?: string
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
+  /** The head commit's checks, rolled up: SUCCESS, FAILURE, ERROR, PENDING or EXPECTED. */
+  checks?: string
+  reviews?: PrActivity[]
+  /** Conversation comments and the latest comment of each review thread. */
+  comments?: PrActivity[]
+}
 
 /** What the pane draws: the rosters found, each worker's live state by id, and when it was read. */
 export type RosterView = {
