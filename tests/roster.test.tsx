@@ -246,7 +246,7 @@ test('every member is told to message only when needed, and to answer a done tas
   const line = contexts[0]?.join('\n') ?? ''
   expect(line).toContain('Send a message only when someone needs it')
   expect(line).toContain('reply "Done." and nothing more')
-  expect(line).toContain("post your new head in the stack's channel")
+  expect(line).toContain('keep no PR watch, /loop or Monitor of your own')
 })
 
 test("a new worker's first prompt ties its session to its roster entry", async ($, on) => {

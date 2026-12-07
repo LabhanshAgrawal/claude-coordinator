@@ -9,6 +9,7 @@ import { conversations, localTime, shortName, type Conversation } from './dms'
 import { poll, seen } from './store'
 import { teamName } from './team'
 import { registerTeam, registerTools } from './tools'
+import { notifyWorkers, syncBranch } from './watch'
 
 const PANE = 'coordinator-roster'
 const TITLE = 'Roster'
@@ -101,6 +102,12 @@ async function refresh($: EngineInterface) {
     }
     if (seen.me) colorAsMember($)
     else uncolor($)
+    // After a PR fetch: the coordinator tells each worker what changed on its PRs, and a
+    // worker brings its checkout into step with a branch GitHub rebased.
+    const before = seen.prsBefore
+    seen.prsBefore = undefined
+    if (before && seen.me?.role === 'coordinator') await notifyWorkers($, seen.me.roster, before, seen.prs)
+    if (before && seen.me?.role === 'worker') await syncBranch($, seen.me, seen.prs).catch(() => undefined)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     await update($, view, v => ({ ...v, ownSessionId: seen.own, error: message }))
