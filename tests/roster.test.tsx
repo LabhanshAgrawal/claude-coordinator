@@ -203,6 +203,47 @@ test('the pane lists each worker’s PRs by state, and the stack in order', asyn
   await ui.unmount()
 })
 
+test('a session takes the PRs another fetched within the minute, and never refetches a merged PR', async ($, on) => {
+  const saved = ROSTER.workers[0]
+  ROSTER.workers[0] = { ...saved, prs: [410, 412], repo: 'acme/web' } as unknown as (typeof ROSTER.workers)[number]
+  const fake = engine(on, COORDINATOR)
+  ROSTER.workers[0] = saved as (typeof ROSTER.workers)[number]
+  const file = '/home/me/.claude/coordinators/prs.json'
+  const graphql = () => fake.argvs.filter(a => a[0] === 'gh' && a[2] === 'graphql')
+  const info = (n: number, state: string) => ({ number: n, state, title: `pr ${n}`, baseRefName: 'main', headRefName: `b${n}` })
+
+  // Another session fetched a moment ago: this one reads its file, with no GitHub call.
+  fake.disk.set(file, JSON.stringify({ fetchedAt: 1, prs: { 'acme/web#410': info(410, 'MERGED'), 'acme/web#412': info(412, 'OPEN') } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(graphql()).toHaveLength(0)
+  expect((await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text).toContain('#410 #412')
+  await ui.unmount()
+})
+
+test('the session whose claim lands fetches for all, leaving out merged PRs', async ($, on) => {
+  const saved = ROSTER.workers[0]
+  ROSTER.workers[0] = { ...saved, prs: [410, 412], repo: 'acme/web' } as unknown as (typeof ROSTER.workers)[number]
+  const fake = engine(on, COORDINATOR)
+  ROSTER.workers[0] = saved as (typeof ROSTER.workers)[number]
+  const file = '/home/me/.claude/coordinators/prs.json'
+  const info = (n: number, state: string) => ({ number: n, state, title: `pr ${n}`, baseRefName: 'main', headRefName: `b${n}` })
+
+  // The file is over a minute old and holds #410 as merged.
+  fake.disk.set(file, JSON.stringify({ fetchedAt: -120_000, prs: { 'acme/web#410': info(410, 'MERGED') } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const graphql = fake.argvs.filter(a => a[0] === 'gh' && a[2] === 'graphql')
+  expect(graphql).toHaveLength(1)
+  const query = graphql[0]?.find(a => a.startsWith('query=')) ?? ''
+  expect(query).toContain('p412:')
+  expect(query).not.toContain('p410:')
+  // What it fetched is shared for the others.
+  const shared = JSON.parse(fake.disk.get(file) ?? '{}') as { fetchedAt: number; prs: Record<string, { state: string }> }
+  expect(shared.fetchedAt).toBeGreaterThan(0)
+  expect(shared.prs['acme/web#412']?.state).toBe('OPEN')
+  expect(shared.prs['acme/web#410']?.state).toBe('MERGED')
+})
+
 test('a worker messages its coordinator by role, and long messages are refused', async ($, on) => {
   const fake = engine(on, REFUNDS)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })

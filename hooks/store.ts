@@ -21,8 +21,37 @@ export const seen: {
   own: '',
 }
 
-/** PR states change slowly and cost a GitHub call: read them every fourth poll (once a minute). */
-let pollsSincePrs = Infinity
+/** How long one fetch of the PRs serves every session: GitHub's GraphQL budget is the person's, shared by all. */
+const PR_TTL_MS = 60_000
+
+/** When the shared PR file this session last took was fetched. */
+let prsFetchedAt = 0
+
+type PrCache = { fetchedAt: number; prs: Record<string, PrInfo> }
+
+/**
+ * The team's PRs, fetched once a minute by one session for all of them: the
+ * session whose claim on prs.json lands fetches, and the rest read what it
+ * wrote. A merged PR never changes, so it is never fetched again.
+ */
+export async function sharedPrs($: EngineInterface, rosters: Roster[]): Promise<PrCache> {
+  const file = `${await coordinatorsDir($)}/prs.json`
+  const now = await $.clock.now()
+  const { version } = await $.fs.stat(file).catch(() => ({ version: 0 }))
+  let cache: PrCache = { fetchedAt: 0, prs: {} }
+  try {
+    cache = JSON.parse(await $.fs.read(file)) as PrCache
+  } catch {
+    // No file yet, or not JSON: fetch afresh.
+  }
+  if ((cache.fetchedAt && now - cache.fetchedAt < PR_TTL_MS) || rosters.every(r => r.closedAt)) return cache
+  const claimed = await $.fs.write(file, JSON.stringify({ ...cache, fetchedAt: now }), { ifVersion: version ?? 0 })
+  if (!claimed.isSet) return cache
+  const merged = new Set(Object.keys(cache.prs).filter(k => cache.prs[k]?.state === 'MERGED'))
+  const prs = { ...cache.prs, ...(await fetchPrs($, rosters, merged).catch(() => ({}))) }
+  await $.fs.write(file, JSON.stringify({ fetchedAt: now, prs }))
+  return { fetchedAt: now, prs }
+}
 
 export async function coordinatorsDir($: EngineInterface): Promise<string> {
   const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${await $.env.get('HOME')}/.claude`
@@ -69,10 +98,11 @@ export async function poll($: EngineInterface): Promise<void> {
   seen.rosters = rosters
   seen.live = live
   seen.me = whoAmI(rosters, seen.own)
-  if (++pollsSincePrs >= 4) {
-    pollsSincePrs = 0
+  const shared = await sharedPrs($, rosters).catch(() => undefined)
+  if (shared && shared.fetchedAt !== prsFetchedAt) {
+    prsFetchedAt = shared.fetchedAt
     const before = seen.prs
-    seen.prs = { ...seen.prs, ...(await fetchPrs($, rosters).catch(() => ({}))) }
+    seen.prs = { ...seen.prs, ...shared.prs }
     seen.prsBefore = before
   }
 }
