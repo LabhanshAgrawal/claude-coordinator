@@ -63,14 +63,14 @@ export function toPrInfo(p: RawPr): PrInfo {
 }
 
 /** One GraphQL call per repository for each PR the rosters name: its state, branches, checks, reviews and comments. */
-export async function fetchPrs($: EngineInterface, rosters: Roster[]): Promise<Record<string, PrInfo>> {
+export async function fetchPrs($: EngineInterface, rosters: Roster[], skip: ReadonlySet<string> = new Set()): Promise<Record<string, PrInfo>> {
   const byRepo = new Map<string, Set<number>>()
   for (const r of rosters) {
     if (r.closedAt) continue
     for (const w of r.workers) {
       const repo = repoOf(r, w)
       if (!repo) continue
-      for (const n of prsOf(w)) byRepo.set(repo, (byRepo.get(repo) ?? new Set()).add(n))
+      for (const n of prsOf(w)) if (!skip.has(prKey(repo, n))) byRepo.set(repo, (byRepo.get(repo) ?? new Set()).add(n))
     }
   }
   const out: Record<string, PrInfo> = {}
