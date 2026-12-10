@@ -164,8 +164,9 @@ test("a coordinator's pane shows each worker's live state, aligned", async ($, o
   expect(refunds.indexOf('08e480c2')).toBe(invoices.indexOf('7ec42277'))
   expect((await ui.find({ type: 'Text', text: /ENG-1402 receipts/ }))?.text).toContain('blocked')
   expect(invoices).toContain('busy')
-  expect((await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ }))?.text).toContain('retired')
-  expect((await ui.find({ type: 'Text', text: /workers ·/ }))?.text).toBe('4 workers · 2 working · 1 need you · 0 gone')
+  // A retired worker leaves the Roster tab for the Done tab.
+  expect(await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /workers ·/ }))?.text).toBe('3 workers · 2 working · 1 need you · 0 gone · 1 finished')
   // It is on this team, so it tints itself once, in the team's color.
   expect(fake.ran).toEqual([{ command: 'color', args: TEAM_COLOR }])
   await ui.unmount()
@@ -195,11 +196,16 @@ test('the pane lists each worker’s PRs by state, and the stack in order', asyn
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   const row = (await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text ?? ''
-  expect(row).toContain('#410 #412')
-  expect((await ui.find({ type: 'Text', text: /^ #410$/ }))?.props).toMatchObject({ color: 'magenta' })
-
+  // The Roster tab shows work in flight: open PRs only, in the row and the stack.
+  expect(row).toContain('08e480c2 #412')
+  expect(row).not.toContain('#410')
   const stack = (await ui.findAll({ type: 'Text', text: /↳ #|^main$/ })).map(t => t.text.trim())
-  expect(stack).toEqual(['main', '↳ #410 refunds groundwork (merged)', '↳ #412 refunds', '↳ #413 receipts'])
+  expect(stack).toEqual(['main', '↳ #412 refunds', '↳ #413 receipts'])
+
+  // Merged PRs and retired workers are in the Done tab.
+  await ui.press({ key: 'tab-~done' })
+  expect((await ui.find({ type: 'Text', text: /^ #410$|#410/ }))?.text).toContain('#410 refunds groundwork (merged)')
+  expect((await ui.find({ type: 'Text', text: /ENG-1399 webhooks/ }))?.text).toContain('retired')
   await ui.unmount()
 })
 
@@ -217,7 +223,7 @@ test('a session takes the PRs another fetched within the minute, and never refet
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(graphql()).toHaveLength(0)
-  expect((await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text).toContain('#410 #412')
+  expect((await ui.find({ type: 'Text', text: /ENG-1401 refunds/ }))?.text).toContain('08e480c2 #412')
   await ui.unmount()
 })
 
