@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { PrInfo, Roster, RosterView, RosterWorker } from '../types'
-import { prKey, prsOf, repoOf, stackLines } from './prs'
+import { prKey, prsOf, repoOf, shortTitle, stackLines } from './prs'
 import { COORDINATORS, listChannels, post, readMeta, readPosts, tooLong } from './channels'
 import { inkColor, teamColor } from './colors'
 import { conversations, localTime, shortName, type Conversation } from './dms'
@@ -29,6 +29,32 @@ const tab = atom({ plugin: 'coordinator', key: 'tab' } as const, 'roster', { sha
 /** The conversation open in the DMs tab, or '' for the list. */
 const dmThread = atom({ plugin: 'coordinator', key: 'dmThread' } as const, '', { shape: 'dm-1' })
 const posted = atom({ plugin: 'coordinator', key: 'posted' } as const, 0, { shape: 'posted-1' })
+
+/** The Done tab's key: not a channel name, which never starts with `~`. */
+const DONE = '~done'
+
+/** A worker whose work is over: retired, or failed. */
+function isFinished(w: RosterWorker): boolean {
+  return w.status === 'retired' || w.status === 'failed'
+}
+
+/** The team's merged and closed PRs, the latest number first. */
+function finishedPrs(r: Roster, prs: Record<string, PrInfo>): PrInfo[] {
+  const seenPr = new Set<number>()
+  const out: PrInfo[] = []
+  for (const w of r.workers) {
+    const repo = repoOf(r, w)
+    if (!repo) continue
+    for (const n of prsOf(w)) {
+      const p = prs[prKey(repo, n)]
+      if (p && p.state !== 'OPEN' && !seenPr.has(n)) {
+        seenPr.add(n)
+        out.push(p)
+      }
+    }
+  }
+  return out.sort((a, b) => b.number - a.number)
+}
 
 /** A conversation member's full name, from the short one the list shows. */
 function fullOf(c: Conversation, short: string): string {
@@ -182,17 +208,56 @@ export const register: Register = on => {
     // Tabs: the roster, then the focused team's channels, #coordinators, and its direct messages.
     const focus = rosters[0]
     const channels = focus ? (await listChannels($, focus)).filter(c => !c.archivedAt).map(c => c.name) : []
-    const tabs = ['roster', ...channels, ...(seen.rosters.length > 0 ? [COORDINATORS] : []), ...(focus ? ['dms'] : [])]
+    const hasDone = rosters.some(r => r.workers.some(isFinished) || finishedPrs(r, v.prs).length > 0)
+    const tabs = ['roster', ...(hasDone ? [DONE] : []), ...channels, ...(seen.rosters.length > 0 ? [COORDINATORS] : []), ...(focus ? ['dms'] : [])]
     const current = tabs.includes(await read($, tab)) ? await read($, tab) : 'roster'
     const tabBar = (
       <Box flexDirection="row" gap={1}>
         {tabs.map(t => (
           <Button key={`tab-${t}`} plain dimColor={t !== current} onPress={() => void update($, tab, () => t)}>
-            {t === 'roster' ? 'Roster' : t === 'dms' ? 'DMs' : `#${t}`}
+            {t === 'roster' ? 'Roster' : t === DONE ? 'Done' : t === 'dms' ? 'DMs' : `#${t}`}
           </Button>
         ))}
       </Box>
     )
+
+    if (current === DONE) {
+      // What's finished: retired and failed workers, then merged and closed PRs, the latest first.
+      return (
+        <Box flexDirection="column">
+          {tabBar}
+          {rosters.map(r => {
+            const gone = r.workers.filter(isFinished)
+            const prs = finishedPrs(r, v.prs)
+            return (
+              <Box key={`done-${r.slug}`} flexDirection="column" marginBottom={1}>
+                <Text bold>{teamName(r)}</Text>
+                {gone.length > 0 && <Text dimColor>Workers</Text>}
+                {gone.map(w => (
+                  <Text key={`dw-${w.name}`} wrap="truncate">
+                    {'  '}
+                    <Text color={inkColor(r, w.name)}>{w.name}</Text>
+                    <Text dimColor>
+                      {' '}
+                      {w.status}
+                      {prsOf(w).length ? ` · ${prsOf(w).map(n => `#${n}`).join(' ')}` : ''}
+                    </Text>
+                  </Text>
+                ))}
+                {prs.length > 0 && <Text dimColor>PRs</Text>}
+                {prs.map(p => (
+                  <Text key={`dp-${p.number}`} wrap="truncate">
+                    {'  '}
+                    <Text {...PR_STYLE[p.state]}>#{p.number}</Text> {shortTitle(p.title)}
+                    <Text dimColor> ({p.state.toLowerCase()})</Text>
+                  </Text>
+                ))}
+              </Box>
+            )
+          })}
+        </Box>
+      )
+    }
 
     if (current === 'dms' && focus) {
       const convs = await conversations($, focus)
@@ -278,35 +343,40 @@ export const register: Register = on => {
         {v.error !== '' && <Text color="red">Could not refresh: {v.error}</Text>}
         {rosters.length === 0 && <Text dimColor>No coordinator rosters. /coordinate writes one.</Text>}
         {rosters.map(r => {
-          const states = r.workers.map(w => stateOf(w, v.live))
-          const count = (s: string) => states.filter(x => x === s).length
-          const idWidth = Math.max(0, ...r.workers.map(w => w.id?.length ?? 0))
-          // Every PR a worker owns, in one column: "#412 #415".
-          const prText = (w: RosterWorker) => prsOf(w).map(n => `#${n}`).join(' ')
-          const prWidth = Math.max(0, ...r.workers.map(w => prText(w).length))
+          // The Roster tab is the work in flight: finished workers and PRs are in the Done tab.
+          const workers = r.workers.filter(w => !isFinished(w))
           const prState = (w: RosterWorker, n: number) => {
             const repo = repoOf(r, w)
             return repo ? v.prs[prKey(repo, n)]?.state : undefined
           }
-          const stack = stackLines(r, v.prs)
+          const openPrs = (w: RosterWorker) => prsOf(w).filter(n => (prState(w, n) ?? 'OPEN') === 'OPEN')
+          const states = workers.map(w => stateOf(w, v.live))
+          const count = (s: string) => states.filter(x => x === s).length
+          const idWidth = Math.max(0, ...workers.map(w => w.id?.length ?? 0))
+          // Every open PR a worker owns, in one column: "#412 #415".
+          const prText = (w: RosterWorker) => openPrs(w).map(n => `#${n}`).join(' ')
+          const prWidth = Math.max(0, ...workers.map(w => prText(w).length))
+          const stack = stackLines(r, Object.fromEntries(Object.entries(v.prs).filter(([, p]) => p.state === 'OPEN')))
           // ● + state column, then name, id and PR columns, one space apart.
           const fixed = 2 + STATE_WIDTH + 1 + (idWidth ? idWidth + 1 : 0) + (prWidth ? prWidth + 1 : 0)
-          const nameWidth = Math.max(8, Math.min(Math.max(...r.workers.map(w => w.name.length)), cols - fixed))
+          const nameWidth = Math.max(8, Math.min(Math.max(...workers.map(w => w.name.length)), cols - fixed))
+          const finished = r.workers.length - workers.length
           return (
             <Box key={r.slug} flexDirection="column" marginBottom={1}>
               <Text bold>{teamName(r)}</Text>
               {r.coordinator.goal && <Text dimColor>{r.coordinator.goal}</Text>}
               <Text dimColor>
-                {r.workers.length} workers · {count('working') + count('busy')} working · {count('blocked') + count('waiting')} need you · {count('gone')} gone
+                {workers.length} workers · {count('working') + count('busy')} working · {count('blocked') + count('waiting')} need you · {count('gone')} gone
+                {finished ? ` · ${finished} finished` : ''}
               </Text>
-              {r.workers.map((w, i) => {
+              {workers.map((w, i) => {
                 const state = states[i] ?? 'gone'
                 return (
                   <Box key={w.id} flexDirection="column">
                     <Text>
                       <Text color={COLOR[state] ?? 'white'}>● {state.padEnd(STATE_WIDTH)}</Text> <Text color={inkColor(r, w.name)}>{fit(w.name, nameWidth)}</Text>
                       {idWidth ? <Text dimColor> {(w.id ?? '').padEnd(idWidth)}</Text> : null}
-                      {prsOf(w).map(n => (
+                      {openPrs(w).map(n => (
                         <Text key={`pr${n}`} {...PR_STYLE[prState(w, n) ?? 'OPEN']}>
                           {' '}#{n}
                         </Text>
