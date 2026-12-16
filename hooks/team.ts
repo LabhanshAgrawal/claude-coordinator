@@ -111,7 +111,7 @@ export function workerGuard(command: string, branch?: string): string | undefine
       return 'Starting, stopping and removing sessions is the coordinator\'s. Ask it with team_message.'
     }
     if (STACK.test(seg)) {
-      return 'gh stack moves every layer; the coordinator links and merges the stack. Rebase your own branch onto the layer below with git rebase --onto, and push it with --force-with-lease.'
+      return 'gh stack moves every layer; the coordinator links and merges the stack. Bring the layer below into your PR with gh pr update-branch <number>.'
     }
     const push = PUSH.exec(seg)
     if (!push || !branch) continue

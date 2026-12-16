@@ -273,7 +273,7 @@ test('a worker is refused coordinator tools, other branches and session commands
   expect(JSON.stringify(await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'x', brief: 'y', cwd: '/' }))).toContain('not yours')
   expect((await $.tool.call({ tool: 'Bash', command: 'git push origin feat/receipts' })).deny).toContain('Push only your own branch')
   expect((await $.tool.call({ tool: 'Bash', command: 'git fetch && claude stop 6dea818e' })).deny).toContain("coordinator's")
-  expect((await $.tool.call({ tool: 'Bash', command: 'gh stack push' })).deny).toContain('git rebase --onto')
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh stack push' })).deny).toContain('gh pr update-branch')
   // A worker restacks its own layer: a rebase, then a push with a lease.
   expect((await $.tool.call({ tool: 'Bash', command: 'git rebase --onto abc123 def456 && git push --force-with-lease origin feat/refunds' })).deny).toBeUndefined()
   for (const force of ['git push --force origin feat/refunds', 'git push -f origin feat/refunds', 'git push origin +feat/refunds']) {

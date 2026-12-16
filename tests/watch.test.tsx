@@ -40,6 +40,7 @@ test('the PR watch words each change for the worker, and says nothing on the fir
 
 test('a base that moved under an unmoved head asks for a rebase; one GitHub rebased does not', async () => {
   expect(prEvents(pr({ base: 'feat/a' }), pr({ base: 'feat/a', baseOid: 'b2' }))[0]).toContain('its base feat/a moved')
+  expect(prEvents(pr({ base: 'feat/a' }), pr({ base: 'feat/a', baseOid: 'b2' }))[0]).toContain('gh pr update-branch')
   // The layer below merged: GitHub retargets the PR and rebases its head, so nothing is asked.
   expect(prEvents(pr({ base: 'feat/a' }), pr({ base: 'main', baseOid: 'm9', headOid: 'h2' }))).toEqual([])
 })
