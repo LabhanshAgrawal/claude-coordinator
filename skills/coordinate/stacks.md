@@ -20,7 +20,8 @@ When several PRs edit the same shared lines (a registry list, a config line), ev
 Put these in every stacked worker's brief:
 
 - Reset to the stacked branch before anything else: `git fetch origin && git reset --hard origin/<branch>`.
-- Never merge the trunk into the branch. Push your own branch only: a plain push for new commits, `--force-with-lease` after a rebase, never a bare force.
+- Bring the base into the branch only with `gh pr update-branch <number>`, never a local merge or rebase and push: that push dismisses the PR's reviews. Push your own branch only, with a plain push for new commits.
+- When `gh pr update-branch` refuses on a conflict, `team_report` blocked with the conflicting files; the coordinator asks the human how to proceed.
 - Post nothing about rebases or pushes: the plugin and GitHub keep the stack in step, and teammates hear of a move from the PR watch.
 - On a conflict you can't settle from both sides' intent, `team_report` blocked; the coordinator decides.
 
@@ -29,7 +30,7 @@ Put these in every stacked worker's brief:
 Nobody announces a restack. The plugin's PR watch sees each layer move, and each worker's plugin keeps its checkout in step:
 
 - **A layer below merges.** GitHub retargets the next PR and rebases the layers above. Each worker's plugin then resets its clean checkout to origin. If the worker has unpushed commits, the plugin replays them onto the new head and pushes them with a plain push. The worker hears of it only when it can't: uncommitted changes, or its commits conflict.
-- **A layer below gets new commits.** GitHub rebases nothing, so the PR watch tells the worker above "its base moved". That worker rebases (`git fetch origin`, then `git rebase --onto origin/<base> <old base head>`), resolves a conflict as in step 3 of the build, runs the checks step 4 names, and pushes with `--force-with-lease`. Its own push reaches the layer above the same way.
+- **A layer below gets new commits.** GitHub moves nothing, so the PR watch tells the worker above "its base moved". That worker runs `gh pr update-branch <number>`, so GitHub merges the base in and the PR keeps its reviews, and its plugin then resets its clean checkout to the new head. On a conflict it reports blocked, and the coordinator asks the human. Its update reaches the layer above the same way.
 
 A layer that stays behind is stuck: read its log (`claude logs <id>`), then nudge it or settle its conflict.
 

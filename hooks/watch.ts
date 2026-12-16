@@ -37,7 +37,7 @@ export function prEvents(prev: PrInfo | undefined, next: PrInfo): string[] {
   if (next.mergeable === 'CONFLICTING' && prev.mergeable !== 'CONFLICTING') events.push(`conflicts with ${next.base}`)
   // A base that moved while the head stayed: a lower layer changed, and nothing rebased this one.
   if (prev.baseOid && next.baseOid !== prev.baseOid && next.headOid === prev.headOid && prev.base === next.base) {
-    events.push(`its base ${next.base} moved: rebase onto it and push with --force-with-lease`)
+    events.push(`its base ${next.base} moved: bring it in with gh pr update-branch ${next.number}, not a local merge or rebase and push, which dismisses the PR's reviews`)
   }
   return events
 }
