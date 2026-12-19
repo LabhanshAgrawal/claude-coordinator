@@ -32,7 +32,7 @@ export function prEvents(prev: PrInfo | undefined, next: PrInfo): string[] {
   const reviewed = newer(next.reviews, prev.reviews).filter(others).filter(r => r.state === 'COMMENTED')
   const said = [...comments, ...reviewed]
   if (said.length) events.push(`${said.length} new comment${said.length > 1 ? 's' : ''} from ${[...new Set(said.map(c => c.by))].join(', ')}`)
-  if (next.checks !== prev.checks && (next.checks === 'FAILURE' || next.checks === 'ERROR')) events.push('checks failed')
+  if (next.checks !== prev.checks && (next.checks === 'FAILURE' || next.checks === 'ERROR')) events.push(next.failing?.length ? `checks failed (${[...new Set(next.failing)].join(', ')})` : 'checks failed')
   if (next.checks === 'SUCCESS' && (prev.checks === 'FAILURE' || prev.checks === 'ERROR')) events.push('checks green again')
   if (next.mergeable === 'CONFLICTING' && prev.mergeable !== 'CONFLICTING') events.push(`conflicts with ${next.base}`)
   // A base that moved while the head stayed: a lower layer changed, and nothing rebased this one.
@@ -62,7 +62,26 @@ export function workerNotices(roster: Roster, prev: Record<string, PrInfo>, next
 }
 
 /** Sends each worker what changed on its PRs. Runs in the coordinator's session, after a PR fetch. */
+/** What the coordinator hears: one line for the team's PRs that merged, closed or reopened since the last fetch. */
+export function coordinatorNotice(roster: Roster, prev: Record<string, PrInfo>, next: Record<string, PrInfo>): string | undefined {
+  const lines: string[] = []
+  for (const w of roster.workers) {
+    const repo = repoOf(roster, w)
+    if (!repo) continue
+    for (const n of prsOf(w)) {
+      const before = prev[prKey(repo, n)]
+      const now = next[prKey(repo, n)]
+      if (!before || !now || before.state === now.state) continue
+      lines.push(`#${n} ${now.state === 'OPEN' ? 'reopened' : now.state.toLowerCase()} (${w.name})`)
+    }
+  }
+  return lines.length ? `[pr watch] ${lines.join('; ')}.` : undefined
+}
+
 export async function notifyWorkers($: EngineInterface, roster: Roster, prev: Record<string, PrInfo>, next: Record<string, PrInfo>): Promise<void> {
+  // The coordinator's own session runs this: merges and closes come to it as a prompt.
+  const mine = coordinatorNotice(roster, prev, next)
+  if (mine) await $.prompt.submit({ text: mine }).catch(() => undefined)
   for (const { worker, text } of workerNotices(roster, prev, next)) {
     if (!worker.sessionId) continue
     await $.session.send({ to: { sessionId: worker.sessionId }, text }).catch(() => undefined)

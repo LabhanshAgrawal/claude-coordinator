@@ -65,6 +65,8 @@ export type PrInfo = {
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
   /** The head commit's checks, rolled up: SUCCESS, FAILURE, ERROR, PENDING or EXPECTED. */
   checks?: string
+  /** The names of the head commit's failing checks. */
+  failing?: string[]
   reviews?: PrActivity[]
   /** Conversation comments and the latest comment of each review thread. */
   comments?: PrActivity[]

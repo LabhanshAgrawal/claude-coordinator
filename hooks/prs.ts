@@ -18,13 +18,17 @@ export function repoOf(roster: Roster, w: RosterWorker): string | undefined {
 /** What the pane and the PR watch read of a PR. */
 const PR_FIELDS = [
   'number state title baseRefName headRefName baseRefOid headRefOid mergeable author { login }',
-  'commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }',
+  'commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 50) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }',
   'reviews(last: 10) { nodes { author { login } state submittedAt } }',
   'comments(last: 10) { nodes { author { login } createdAt } }',
   'reviewThreads(last: 30) { nodes { comments(last: 1) { nodes { author { login } createdAt } } } }',
 ].join(' ')
 
 type Login = { login?: string } | null
+type CheckNode = { name?: string; conclusion?: string | null; context?: string; state?: string }
+
+/** A check run or status that failed. */
+const FAILED = /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE)$/
 type RawPr = {
   number: number
   state: PrInfo['state']
@@ -35,7 +39,7 @@ type RawPr = {
   headRefOid?: string
   mergeable?: PrInfo['mergeable']
   author?: Login
-  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } }> }
+  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string; contexts?: { nodes?: Array<CheckNode | null> } } | null } }> }
   reviews?: { nodes?: Array<{ author?: Login; state?: string; submittedAt?: string }> }
   comments?: { nodes?: Array<{ author?: Login; createdAt?: string }> }
   reviewThreads?: { nodes?: Array<{ comments?: { nodes?: Array<{ author?: Login; createdAt?: string }> } }> }
@@ -54,6 +58,9 @@ export function toPrInfo(p: RawPr): PrInfo {
     author: p.author?.login,
     mergeable: p.mergeable,
     checks: p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state,
+    failing: (p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? []).flatMap(c =>
+      c && FAILED.test(c.conclusion ?? c.state ?? '') ? [c.name ?? c.context ?? 'a check'] : [],
+    ),
     reviews: (p.reviews?.nodes ?? []).map(r => ({ by: by(r.author), at: r.submittedAt ?? '', state: r.state })),
     comments: [
       ...(p.comments?.nodes ?? []).map(c => ({ by: by(c.author), at: c.createdAt ?? '' })),
