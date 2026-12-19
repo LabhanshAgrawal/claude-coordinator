@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { SESSION_COLORS, WORKER_COLORS, memberColor, pickTeamColor, teamColor } from '../hooks/colors'
+import type { RosterWorker } from '../types'
 
 const PANE = {
   plugin: 'coordinator',
@@ -148,7 +149,7 @@ function engine(on: On, own: string) {
     sent.push({ to: e.to, text: e.text })
     return { isDelivered: true }
   })
-  return { sent, ran, argvs, disk, roster: () => JSON.parse(disk.get(ROSTER_PATH) ?? '{}') as typeof ROSTER & { coordinator: { sessionId: string } } }
+  return { sent, ran, argvs, disk, roster: () => JSON.parse(disk.get(ROSTER_PATH) ?? '{}') as Omit<typeof ROSTER, 'workers'> & { coordinator: { sessionId: string }; workers: RosterWorker[] } }
 }
 
 test("a coordinator's pane shows each worker's live state, aligned", async ($, on) => {
@@ -382,12 +383,12 @@ test("a new team's name starts every member's: the coordinator's, and each worke
   await $.turn.complete({ answer: 'Created.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   expect(fake.ran.some(r => r.command === 'rename' && r.args === 'checkout revamp: coordinator')).toBe(true)
 
-  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'cart', brief: 'Build the cart.', cwd: '/code' })
-  const start = fake.argvs.find(a => a[1] === '--bg')
-  expect(start?.slice(2, 4)).toEqual(['-n', 'checkout revamp: cart'])
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'cart', brief: 'Build the cart.', cwd: '/code', model: 'sonnet' })
+  const nameOf = (a?: string[]) => a?.[a.indexOf('-n') + 1]
+  expect(nameOf(fake.argvs.find(a => a[1] === '--bg'))).toBe('checkout revamp: cart')
   // A name given whole keeps its one prefix.
-  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'checkout revamp: payment', brief: 'Pay.', cwd: '/code' })
-  expect(fake.argvs.filter(a => a[1] === '--bg').at(-1)?.slice(2, 4)).toEqual(['-n', 'checkout revamp: payment'])
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'checkout revamp: payment', brief: 'Pay.', cwd: '/code', model: 'sonnet' })
+  expect(nameOf(fake.argvs.filter(a => a[1] === '--bg').at(-1))).toBe('checkout revamp: payment')
 })
 
 test('team_promote hands the coordinator role to a worker', async ($, on) => {
@@ -463,4 +464,57 @@ test("the Roster pane draws each worker's name in its color", async ($, on) => {
   const row = await ui.find({ type: 'Text', text: /^ENG-1401 refunds/ })
   expect(JSON.stringify(row)).toMatch(/"color":"[^"]+"/)
   await ui.unmount()
+})
+
+test('team_start runs each worker on a model and effort: chosen for a pr, by type otherwise', async ($, on) => {
+  const fake = engine(on, COORDINATOR)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const flags = (a?: string[]) => [a?.[a.indexOf('--model') + 1], a?.[a.indexOf('--effort') + 1]]
+
+  // A pr worker waits for the coordinator's choice.
+  const unchosen = await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'swap', brief: 'Swap.', cwd: '/code', type: 'pr' })
+  expect(JSON.stringify(unchosen)).toContain('Choose its model')
+  expect(fake.argvs.some(a => a[1] === '--bg')).toBe(false)
+
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'swap', brief: 'Swap.', cwd: '/code', type: 'pr', model: 'sonnet' })
+  expect(flags(fake.argvs.filter(a => a[1] === '--bg').at(-1))).toEqual(['sonnet', 'medium'])
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'why', brief: 'Find out.', cwd: '/code', type: 'investigation' })
+  expect(flags(fake.argvs.filter(a => a[1] === '--bg').at(-1))).toEqual(['opus', 'high'])
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'layer', brief: 'Stack.', cwd: '/code', type: 'stack' })
+  expect(flags(fake.argvs.filter(a => a[1] === '--bg').at(-1))).toEqual(['opus', 'medium'])
+  const swap = fake.roster().workers.find(w => w.name.endsWith('swap'))
+  expect([swap?.model, swap?.effort]).toEqual(['sonnet', 'medium'])
+})
+
+test("a follow-up takes up a retired worker's PRs from its handoff, on sonnet", async ($, on) => {
+  ROSTER.workers.push({ name: 'ENG-1404 payouts', id: 'cccccccc', status: 'retired', cwd: '/code', type: 'pr', branch: 'feat/payouts', prs: [414], handoff: 'Moved payouts to the ledger API. Risk: rounding on JPY.' } as unknown as (typeof ROSTER.workers)[number])
+  const fake = engine(on, COORDINATOR)
+  ROSTER.workers.pop()
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'ENG-1404 payouts', brief: 'CodeRabbit asked for a JPY test.', takeOver: 'ENG-1404 payouts' })
+  const start = fake.argvs.filter(a => a[1] === '--bg').at(-1) ?? []
+  expect([start[start.indexOf('--model') + 1], start[start.indexOf('--effort') + 1]]).toEqual(['sonnet', 'medium'])
+  expect(start.at(-1)).toContain('Risk: rounding on JPY.')
+  expect(start.at(-1)).toContain('CodeRabbit asked for a JPY test.')
+  const workers = fake.roster().workers.filter(w => w.name.endsWith('ENG-1404 payouts'))
+  expect(workers.map(w => w.prs)).toEqual([[], [414]])
+  expect(workers[0]?.status).toBe('retired')
+  expect(workers[0]?.takenOverBy).toBe('payments migration: ENG-1404 payouts')
+  expect(workers[1]?.branch).toBe('feat/payouts')
+  // Its PRs went once.
+  const again = await $.tool.call({ tool: 'mcp__coordinator__team_start', name: 'payouts again', brief: 'x', takeOver: 'ENG-1404 payouts' })
+  expect(JSON.stringify(again)).toContain('went to payments migration: ENG-1404 payouts already')
+})
+
+test('a worker reports review only with a handoff, which the roster keeps', async ($, on) => {
+  const fake = engine(on, REFUNDS)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const bare = await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'review', note: 'green, waiting on review' })
+  expect(JSON.stringify(bare)).toContain('Give a handoff')
+  await $.tool.call({ tool: 'mcp__coordinator__team_report', status: 'review', note: 'green, waiting on review', handoff: 'Refunds go through the new service; the old path stays behind a flag.' })
+  const w = fake.roster().workers.find(x => x.name === 'ENG-1401 refunds')
+  expect(w?.status).toBe('review')
+  expect(w?.handoff).toContain('behind a flag')
 })

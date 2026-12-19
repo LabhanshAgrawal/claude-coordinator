@@ -65,6 +65,19 @@ test("each worker gets one message for its PRs' changes", async () => {
   expect(coordinatorNotice(roster, prev, { ...next, 'acme/web#412': pr({ checks: 'FAILURE' }) })).toBeUndefined()
 })
 
+test("a retired worker's PR news goes to the coordinator, to start a follow-up", async () => {
+  const roster = {
+    slug: 'payments',
+    coordinator: { name: 'payments: coordinator' },
+    workers: [{ name: 'payments: refunds', id: '08e480c2', status: 'retired', prs: [412], repo: 'acme/web', handoff: 'x' }],
+  } as Roster
+  const prev = { 'acme/web#412': pr() }
+  const next = { 'acme/web#412': pr({ checks: 'FAILURE', failing: ['lint'] }) }
+  expect(workerNotices(roster, prev, next)).toHaveLength(0)
+  expect(coordinatorNotice(roster, prev, next)).toBe('[pr watch] #412 (payments: refunds, retired): checks failed (lint): start a follow-up with team_start takeOver "payments: refunds".')
+  expect(coordinatorNotice(roster, prev, prev)).toBeUndefined()
+})
+
 test('failing checks are named', async () => {
   expect(prEvents(pr({ checks: 'PENDING' }), pr({ checks: 'FAILURE', failing: ['lint', 'test', 'lint'] }))).toEqual(['checks failed (lint, test)'])
   expect(prEvents(pr({ checks: 'PENDING' }), pr({ checks: 'FAILURE' }))).toEqual(['checks failed'])

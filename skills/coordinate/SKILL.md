@@ -59,6 +59,9 @@ Done when `team_create` answered and `team_list` names you as the coordinator.
 - the unit, by name and link, and the skill to run on it
 - its done criterion, and to `team_report` at two moments: blocked on something it cannot resolve, and done (with the evidence)
 - the effort's standing rules: from [work-types.md](work-types.md) for its type, and for a stacked PR the worker rules in [stacks.md](stacks.md)
+- the model and effort you chose, and why, in one line
+
+**Model and effort**: pass `model` and `effort` to `team_start`; it starts the worker with `--model` and `--effort`, and a restart keeps them. A `pr` worker needs your choice: `sonnet` at `medium` for mechanical work (a pattern migration, a swap, copy, lint or type fixes), `opus` at `medium` where it needs design judgment. The rest default by type: `investigation` and `wayfinder` run on `opus` at `high`, `stack` on `opus` at `medium`.
 
 `team_start` adds the worker to the roster, starts it with `claude --bg`, and opens its brief with the team's tag, so `n:<slug>` in the agent view lists the team's workers. The plugin ties the session to its roster entry at its first prompt, and offers it the worker tools.
 
@@ -72,6 +75,8 @@ Arm a Monitor on `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/watch-workers.sh <rost
 
 - **blocked**: read `claude logs <id>`. A permission prompt or a HITL question is the human's: tell them which worker and what it asks, and record it with `team_note({ decide })`. Anything you can settle (a fact, a decision already made, a stack conflict), answer with `team_message`.
 - **PRs moving**: the plugin watches every worker's PRs and sends each worker what changed on its own (reviews, comments, failing checks, conflicts, merges, a base that moved), and each worker's checkout follows a branch GitHub rebased ([stacks.md](stacks.md)). Merges and closes come to you as a `[pr watch]` prompt. Relay none of it, and keep no `/loop` or Monitor for PRs: an idle team costs no tokens. Step in only for a worker that stays blocked or behind.
+- **review**: the worker's PR is open, green and bot-reviewed, and waits on people; its handoff is in the roster. Retire it (step 7): an idle worker carrying a large context costs that context on every wake.
+- **a retired worker's PR moves**: a `[pr watch]` prompt names the PR, the retired worker and the event (a failing check, a review comment, a conflict). Start a fresh follow-up with `team_start` and `takeOver` set to the retired worker: it carries the handoff, unit, branch and PRs over, and runs on `sonnet` at `medium` unless the original was an investigation. The brief names the event and the PR link; the follow-up reports review again once it has handled it.
 - **done**: check the done criterion yourself (the PR is merged, the ticket closed with its resolution, the verdict posted). Then retire it (step 7).
 - **gone** (`running` on the roster, no live session), or a worker that lost its name: restart it (step 6).
 - **old sessions in the agent view** (stopped ones a restart replaced, entries with no process): `team_cleanup` removes those the roster no longer names.
@@ -87,7 +92,7 @@ Done when `team_list` shows it running under its name. If `team_restart` says it
 
 ## 7. Retire a worker
 
-Once its done criterion is verified, `team_retire` stops the session and removes it (`claude rm` keeps the conversation and removes the session and its worktree from the active list). It refuses a worktree with unpushed or uncommitted work: report that to the human, and leave the worker in place.
+Once its done criterion is verified, or it reported review with a handoff, `team_retire` stops the session and removes it (`claude rm` keeps the conversation and removes the session and its worktree from the active list). It refuses a worktree with unpushed or uncommitted work: report that to the human, and leave the worker in place.
 
 ## 8. Hand over
 

@@ -5,9 +5,14 @@ import { pickTeamColor } from './colors'
 import type { Roster, RosterWorker } from '../types'
 import { channelAdd, channelArchive, channelCreate, channelLeave, channelList, channelPost, channelRead } from './channel-tools'
 import { changeRoster, coordinatorsDir, findSessionId, logMessage, poll, seen } from './store'
+import { prsOf } from './prs'
 import {
+  EFFORTS,
+  MAX_HANDOFF,
   MAX_MESSAGE,
   MAX_NOTE,
+  byName,
+  defaultModel,
   fullId,
   handover,
   header,
@@ -65,7 +70,7 @@ const SPECS = [
     inputSchema: {
       type: 'object',
       properties: {
-        status: { type: 'string', enum: ['working', 'blocked', 'done'] },
+        status: { type: 'string', enum: ['working', 'blocked', 'review', 'done'], description: 'review: your PR is open, green and bot-reviewed, and waits on people; give a handoff' },
         note: str(
           `What you're doing or waiting on, written to fit in ${MAX_NOTE} characters (e.g. "green, waiting on re-approval"). Leave out PR numbers and stack position: the Roster pane shows them.`,
         ),
@@ -73,6 +78,7 @@ const SPECS = [
         prs: { type: 'array', items: { type: 'number' }, description: 'Every PR you own, as they open; the pane shows each with its state' },
         branch: str('Your branch'),
         head: str('Your branch head after a push'),
+        handoff: str(`For review: what a fresh worker taking up your PR needs, in ${MAX_HANDOFF} characters: what changed, decisions made, open risks, what a reviewer may ask`),
       },
       required: ['status', 'note'],
       additionalProperties: false,
@@ -95,7 +101,10 @@ const SPECS = [
       properties: {
         name: str('The worker\'s part of its name, its unit in a few words ("refunds"); the team\'s name goes in front'),
         brief: str("The worker's whole context: unit, link, skill, done criterion, standing rules"),
-        cwd: str('Absolute directory to start it in'),
+        cwd: str('Absolute directory to start it in; with takeOver, the retired worker\'s'),
+        model: str('Its model: opus, sonnet, or a full model name. Defaults by type: opus for investigation, wayfinder and stack; sonnet for a takeOver. A pr worker needs one: sonnet for mechanical work, opus where it needs design judgment'),
+        effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'], description: 'Its effort. Defaults: high for investigation and wayfinder, medium otherwise' },
+        takeOver: str("A retired worker whose PRs this one takes up after a PR event; its handoff, unit, branch and PRs carry over"),
         unit: str('Unit title'),
         url: str('Unit link'),
         type: str('wayfinder, pr, investigation or stack'),
@@ -103,7 +112,7 @@ const SPECS = [
         branch: str('Its branch, if known'),
         base: str('Its base: the trunk, or the branch it stacks on'),
       },
-      required: ['name', 'brief', 'cwd'],
+      required: ['name', 'brief'],
       additionalProperties: false,
     },
   },
@@ -226,7 +235,7 @@ function findWorker(roster: Roster, ref: string): RosterWorker | string {
   const hit = resolve(roster, ref, seen.live)
   if ('error' in hit) return hit.error
   if (hit.role !== 'worker') return 'That is the coordinator.'
-  return roster.workers.find(w => w.name === hit.name) ?? `No worker named ${hit.name}.`
+  return byName(roster, hit.name) ?? `No worker named ${hit.name}.`
 }
 
 async function send($: EngineInterface, me: Me, to: string, text: string, kind: 'dm' | 'report' = 'dm'): Promise<string> {
@@ -263,7 +272,7 @@ async function waitGone($: EngineInterface, id: string): Promise<boolean> {
   return exitCode === 0 && seen.live[id] === undefined
 }
 
-const STATUS = { working: 'running', blocked: 'blocked', done: 'done' } as const
+const STATUS = { working: 'running', blocked: 'blocked', review: 'review', done: 'done' } as const
 
 /** The role the system prompt last carried, and the role a prompt's context last told. */
 let composedRole = ''
@@ -305,7 +314,7 @@ export function registerTeam(on: On): void {
     const claim = parseHeader(e.text)
     if (claim && seen.own && seen.me?.name !== claim.name) {
       await changeRoster($, claim.slug, r => {
-        const w = r.workers.find(x => x.name === claim.name)
+        const w = byName(r, claim.name)
         if (!w) return `No member ${claim.name}.`
         w.sessionId = seen.own
         w.id = seen.own.slice(0, 8)
@@ -450,6 +459,9 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
   const status = String(i.status) as keyof typeof STATUS
   const note = String(i.note ?? '').trim()
   const evidence = i.evidence ? String(i.evidence) : undefined
+  const handoff = String(i.handoff ?? '').trim()
+  if (status === 'review' && !handoff) return no('Give a handoff with review: what changed, decisions made, open risks, what a reviewer may ask.')
+  if (handoff.length > MAX_HANDOFF) return no(`The handoff is ${handoff.length} characters. Rewrite it to fit in ${MAX_HANDOFF}; link the rest.`)
   if (note.length > MAX_NOTE) return no(`The note is ${note.length} characters. Rewrite it to fit in ${MAX_NOTE}: what you're doing or waiting on. Put detail in evidence.`)
   if (/#\d+/.test(note)) return no('Leave PR numbers out of the note: the Roster pane shows your PRs. Pass them in prs.')
   if (`${note} ${evidence ?? ''}`.length > MAX_MESSAGE) return no(`Shorten the note and evidence to under ${MAX_MESSAGE} characters; link the rest.`)
@@ -459,6 +471,7 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
     w.status = STATUS[status] ?? w.status
     w.note = note
     if (evidence) w.evidence = evidence
+    if (handoff) w.handoff = handoff
     if (Array.isArray(i.prs)) w.prs = [...new Set([...(w.prs ?? []), ...(w.pr ? [w.pr] : []), ...i.prs.filter((n): n is number => typeof n === 'number')])]
     if (i.branch) w.branch = String(i.branch)
     if (i.head) w.head = String(i.head)
@@ -466,7 +479,7 @@ async function teamReport($: EngineInterface, i: Input, me: Me): Promise<Answer>
     return r
   })
   if (typeof changed === 'string') return no(changed)
-  const line = `${status}: ${note}${evidence ? ` (evidence: ${evidence})` : ''}`
+  const line = `${status}: ${note}${evidence ? ` (evidence: ${evidence})` : ''}${handoff ? ' (handoff in the roster)' : ''}`
   const sent = await send($, me, 'coordinator', line, 'report')
   return ok(`Recorded ${status}. ${sent}`)
 }
@@ -485,8 +498,19 @@ async function teamNote($: EngineInterface, i: Input, me: Me): Promise<Answer> {
 
 async function teamStart($: EngineInterface, i: Input, me: Me): Promise<Answer> {
   const name = memberName(me.roster, String(i.name))
-  const cwd = String(i.cwd)
   if (me.roster.workers.some(w => w.name === name && w.status !== 'retired')) return no(`${name} is already on the roster.`)
+  // A follow-up takes up a retired worker's PRs, from its handoff rather than its whole conversation.
+  const from = i.takeOver ? retiredWorker(me.roster, String(i.takeOver)) : undefined
+  if (typeof from === 'string') return no(from)
+  const cwd = i.cwd ? String(i.cwd) : from?.cwd
+  if (!cwd) return no('Give cwd: the directory to start it in.')
+  const type = i.type ? String(i.type) : from?.type
+  const fallback = defaultModel(type, Boolean(from))
+  const model = i.model ? String(i.model) : fallback.model
+  if (!model) return no('Choose its model: sonnet for mechanical work (a pattern migration, a swap, copy, lint or type fixes), opus where it needs design judgment. Say which and why in the brief.')
+  const effort = i.effort ? String(i.effort) : (fallback.effort ?? 'medium')
+  if (!(EFFORTS as readonly string[]).includes(effort)) return no(`effort is one of ${EFFORTS.join(', ')}.`)
+  const prs = from ? prsOf(from) : []
   const planned = await changeRoster($, me.roster.slug, r => {
     r.workers.push({
       name,
@@ -494,16 +518,26 @@ async function teamStart($: EngineInterface, i: Input, me: Me): Promise<Answer> 
       status: 'planned',
       cwd,
       host: 'local',
-      ...(i.unit ? { unit: { title: String(i.unit), ...(i.url ? { url: String(i.url) } : {}) } } : {}),
-      ...(i.type ? { type: String(i.type) } : {}),
-      ...(i.mode ? { mode: String(i.mode) } : {}),
-      ...(i.branch ? { branch: String(i.branch) } : {}),
-      ...(i.base ? { base: String(i.base) } : {}),
+      model,
+      effort,
+      ...(i.unit ? { unit: { title: String(i.unit), ...(i.url ? { url: String(i.url) } : {}) } } : from?.unit ? { unit: from.unit } : {}),
+      ...(type ? { type } : {}),
+      ...(i.mode ? { mode: String(i.mode) } : from?.mode ? { mode: from.mode } : {}),
+      ...(i.branch ? { branch: String(i.branch) } : from?.branch ? { branch: from.branch } : {}),
+      ...(i.base ? { base: String(i.base) } : from?.base ? { base: from.base } : {}),
+      ...(from?.repo ? { repo: from.repo } : {}),
+      ...(prs.length ? { prs } : {}),
     })
+    // The PRs move to the follow-up, so their news reaches it and not the coordinator.
+    const old = from && r.workers.find(x => x.status === 'retired' && x.name === from.name && x.id === from.id)
+    if (old) Object.assign(old, { prs: [], pr: undefined, takenOverBy: name })
     return r
   })
   if (typeof planned === 'string') return no(planned)
-  const started = await run($, ['claude', '--bg', '-n', name, `${header(me.roster.slug, name)}\n\n${String(i.brief)}`], cwd)
+  const carried = from
+    ? `You take up ${prs.map(n => `#${n}`).join(', ') || 'the work'} from ${from.name}, retired once its PR waited on review.${from.branch ? ` Its branch is ${from.branch}: check it out in a worktree of your own.` : ''} Its handoff:\n\n${from.handoff ?? '(none left: read the PR)'}\n\n`
+    : ''
+  const started = await run($, ['claude', '--bg', '--model', model, '--effort', effort, '-n', name, `${header(me.roster.slug, name)}\n\n${carried}${String(i.brief)}`], cwd)
   const id = parseBgId(started.out)
   await changeRoster($, me.roster.slug, r => {
     const w = r.workers.find(x => x.name === name && x.status === 'planned')
@@ -512,7 +546,16 @@ async function teamStart($: EngineInterface, i: Input, me: Me): Promise<Answer> 
     else Object.assign(w, { status: 'failed', note: started.out.slice(0, 200) })
     return r
   })
-  return id ? ok(`Started ${name} as ${id}.`) : no(`claude --bg did not start ${name}:\n${started.out}`)
+  return id ? ok(`Started ${name} as ${id} on ${model}, ${effort} effort.`) : no(`claude --bg did not start ${name}:\n${started.out}`)
+}
+
+/** The latest retired worker a name or id means. */
+function retiredWorker(roster: Roster, ref: string): RosterWorker | string {
+  const name = memberName(roster, ref)
+  const hit = roster.workers.filter(w => w.status === 'retired' && (w.name === name || w.name === ref || w.id === ref)).at(-1)
+  if (!hit) return `No retired worker named ${ref}.`
+  if (hit.takenOverBy) return `${hit.name}'s PRs went to ${hit.takenOverBy} already.`
+  return hit
 }
 
 async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer> {
@@ -529,7 +572,7 @@ async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer
   if (respawned.exitCode === 0) {
     await $.process.run(['sh', '-c', WAIT_LIVE, 'sh', short], { timeoutMs: 30_000 })
     await changeRoster($, me.roster.slug, r => {
-      const x = r.workers.find(y => y.name === w.name)
+      const x = byName(r, w.name)
       if (x) Object.assign(x, { id: short, sessionId, status: 'running' })
       return r
     })
@@ -544,11 +587,12 @@ async function teamRestart($: EngineInterface, i: Input, me: Me): Promise<Answer
   // still listed is continued under a new id, and its old entry is removed below.
   await run($, ['claude', 'stop', short])
   await waitGone($, short)
-  const resumed = await run($, ['claude', '--bg', '--resume', sessionId, '-n', w.name, `${header(me.roster.slug, w.name)}\n\n${String(i.prompt)}`], w.cwd)
+  const tuned = [...(w.model ? ['--model', w.model] : []), ...(w.effort ? ['--effort', w.effort] : [])]
+  const resumed = await run($, ['claude', '--bg', '--resume', sessionId, ...tuned, '-n', w.name, `${header(me.roster.slug, w.name)}\n\n${String(i.prompt)}`], w.cwd)
   const id = parseBgId(resumed.out)
   if (!id) return no(`Resume failed:\n${resumed.out}`)
   await changeRoster($, me.roster.slug, r => {
-    const x = r.workers.find(y => y.name === w.name)
+    const x = byName(r, w.name)
     if (x) Object.assign(x, { id, status: 'running', ...(id === short ? { sessionId } : { sessionId: undefined }) })
     return r
   })
@@ -592,11 +636,12 @@ async function teamRetire($: EngineInterface, i: Input, me: Me): Promise<Answer>
   const removed = await run($, ['claude', 'rm', w.id])
   const retired = removed.exitCode === 0
   await changeRoster($, me.roster.slug, r => {
-    const x = r.workers.find(y => y.name === w.name)
+    const x = byName(r, w.name)
     if (x) Object.assign(x, retired ? { status: 'retired' } : { status: 'done', note: `rm refused: ${removed.out.slice(0, 160)}` })
     return r
   })
-  return retired ? ok(`Retired ${w.name}.`) : no(`Stopped ${w.name}, but claude rm refused, so it stays:\n${removed.out}`)
+  const bare = prsOf(w).length && !w.handoff ? ' It left no handoff: a follow-up would start from the PR alone.' : ''
+  return retired ? ok(`Retired ${w.name}.${bare}`) : no(`Stopped ${w.name}, but claude rm refused, so it stays:\n${removed.out}`)
 }
 
 async function teamPromote($: EngineInterface, i: Input, me: Me): Promise<Answer> {

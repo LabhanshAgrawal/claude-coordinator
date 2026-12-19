@@ -62,7 +62,10 @@ export function workerNotices(roster: Roster, prev: Record<string, PrInfo>, next
 }
 
 /** Sends each worker what changed on its PRs. Runs in the coordinator's session, after a PR fetch. */
-/** What the coordinator hears: one line for the team's PRs that merged, closed or reopened since the last fetch. */
+/**
+ * What the coordinator hears, in one line: the team's PRs that merged, closed or reopened
+ * since the last fetch, and any change on a retired worker's open PR.
+ */
 export function coordinatorNotice(roster: Roster, prev: Record<string, PrInfo>, next: Record<string, PrInfo>): string | undefined {
   const lines: string[] = []
   for (const w of roster.workers) {
@@ -71,8 +74,15 @@ export function coordinatorNotice(roster: Roster, prev: Record<string, PrInfo>, 
     for (const n of prsOf(w)) {
       const before = prev[prKey(repo, n)]
       const now = next[prKey(repo, n)]
-      if (!before || !now || before.state === now.state) continue
-      lines.push(`#${n} ${now.state === 'OPEN' ? 'reopened' : now.state.toLowerCase()} (${w.name})`)
+      if (!before || !now) continue
+      if (before.state !== now.state) {
+        lines.push(`#${n} ${now.state === 'OPEN' ? 'reopened' : now.state.toLowerCase()} (${w.name})`)
+        continue
+      }
+      // No session takes a retired worker's news: the coordinator starts a follow-up for it.
+      if (w.status !== 'retired') continue
+      const events = prEvents(before, now)
+      if (events.length) lines.push(`#${n} (${w.name}, retired): ${events.join('; ')}: start a follow-up with team_start takeOver "${w.name}"`)
     }
   }
   return lines.length ? `[pr watch] ${lines.join('; ')}.` : undefined
