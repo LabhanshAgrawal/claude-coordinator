@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PrInfo, Roster } from '../types'
-import { prEvents, syncPlan, workerNotices } from '../hooks/watch'
+import { coordinatorNotice, prEvents, syncPlan, workerNotices } from '../hooks/watch'
 
 const pr = (over: Partial<PrInfo> = {}): PrInfo => ({
   number: 412,
@@ -60,6 +60,14 @@ test("each worker gets one message for its PRs' changes", async () => {
   expect(notices).toHaveLength(1)
   expect(notices[0]?.worker.name).toBe('payments: refunds')
   expect(notices[0]?.text).toBe('[pr watch] #412: merged.')
+  // The coordinator hears of merges and closes, in one line, and of nothing else.
+  expect(coordinatorNotice(roster, prev, next)).toBe('[pr watch] #412 merged (payments: refunds).')
+  expect(coordinatorNotice(roster, prev, { ...next, 'acme/web#412': pr({ checks: 'FAILURE' }) })).toBeUndefined()
+})
+
+test('failing checks are named', async () => {
+  expect(prEvents(pr({ checks: 'PENDING' }), pr({ checks: 'FAILURE', failing: ['lint', 'test', 'lint'] }))).toEqual(['checks failed (lint, test)'])
+  expect(prEvents(pr({ checks: 'PENDING' }), pr({ checks: 'FAILURE' }))).toEqual(['checks failed'])
 })
 
 test('a checkout follows its rebased branch: reset with nothing of its own, replay its commits, never touch uncommitted work', async () => {

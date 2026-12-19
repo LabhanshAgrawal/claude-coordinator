@@ -32,7 +32,8 @@ type PrCache = { fetchedAt: number; prs: Record<string, PrInfo> }
 /**
  * The team's PRs, fetched once a minute by one session for all of them: the
  * session whose claim on prs.json lands fetches, and the rest read what it
- * wrote. A merged PR never changes, so it is never fetched again.
+ * wrote. A merged or closed PR is not fetched again, so once
+ * every PR is merged or closed the fetch makes no GitHub call.
  */
 export async function sharedPrs($: EngineInterface, rosters: Roster[]): Promise<PrCache> {
   const file = `${await coordinatorsDir($)}/prs.json`
@@ -47,8 +48,8 @@ export async function sharedPrs($: EngineInterface, rosters: Roster[]): Promise<
   if ((cache.fetchedAt && now - cache.fetchedAt < PR_TTL_MS) || rosters.every(r => r.closedAt)) return cache
   const claimed = await $.fs.write(file, JSON.stringify({ ...cache, fetchedAt: now }), { ifVersion: version ?? 0 })
   if (!claimed.isSet) return cache
-  const merged = new Set(Object.keys(cache.prs).filter(k => cache.prs[k]?.state === 'MERGED'))
-  const prs = { ...cache.prs, ...(await fetchPrs($, rosters, merged).catch(() => ({}))) }
+  const done = new Set(Object.keys(cache.prs).filter(k => cache.prs[k]?.state !== 'OPEN'))
+  const prs = { ...cache.prs, ...(await fetchPrs($, rosters, done).catch(() => ({}))) }
   await $.fs.write(file, JSON.stringify({ fetchedAt: now, prs }))
   return { fetchedAt: now, prs }
 }
