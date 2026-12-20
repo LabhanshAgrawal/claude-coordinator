@@ -25,6 +25,13 @@ export type RosterWorker = {
   note?: string
   /** What the worker last reported as evidence with `team_report`. */
   evidence?: string
+  /** The model and effort its session runs on (`claude --model`, `--effort`). */
+  model?: string
+  effort?: string
+  /** What a follow-up worker needs, written by the worker when its PR waits on review. */
+  handoff?: string
+  /** The follow-up worker that took over this retired worker's PRs. */
+  takenOverBy?: string
 }
 
 /** A question only the human can answer, kept until it is resolved. */

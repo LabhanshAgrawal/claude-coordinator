@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Roster } from '../types'
 import { coordinatorsDir, seen } from './store'
-import { MAX_MESSAGE, fullId, type Me } from './team'
+import { MAX_MESSAGE, byName, fullId, type Me } from './team'
 
 /** Every team has #team; every coordinator on the machine is in #coordinators. */
 export const TEAM = 'team'
@@ -31,7 +31,7 @@ export function teamMembers(roster: Roster): string[] {
 /** A member's session id within its team, by name. */
 export function sessionOf(roster: Roster, name: string): string | undefined {
   if (roster.coordinator.name === name) return roster.coordinator.sessionId
-  const w = roster.workers.find(x => x.name === name)
+  const w = byName(roster, name)
   return w ? (w.sessionId ?? fullId(w.id, seen.live)) : undefined
 }
 

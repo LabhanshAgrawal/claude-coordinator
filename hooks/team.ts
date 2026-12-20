@@ -6,6 +6,27 @@ import { prsOf } from './prs'
 export const MAX_MESSAGE = 500
 /** A worker's status note: one line under its name in the Roster pane. */
 export const MAX_NOTE = 60
+/** The longest handoff note a worker may leave in the roster. */
+export const MAX_HANDOFF = 1500
+
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+/**
+ * The model and effort a worker runs on when the coordinator names none, by its type.
+ * A `pr` worker has none: the coordinator chooses, as the work is mechanical or not.
+ * A follow-up on a retired worker's PR runs on sonnet unless the original investigated.
+ */
+export function defaultModel(type: string | undefined, followUp = false): { model?: string; effort?: string } {
+  if (followUp) return type === 'investigation' ? { model: 'opus', effort: 'high' } : { model: 'sonnet', effort: 'medium' }
+  if (type === 'investigation' || type === 'wayfinder') return { model: 'opus', effort: 'high' }
+  if (type === 'stack') return { model: 'opus', effort: 'medium' }
+  return {}
+}
+
+/** The roster entry a name means: the live one, when a follow-up reuses a retired worker's name. */
+export function byName(roster: Pick<Roster, 'workers'>, name: string): RosterWorker | undefined {
+  return roster.workers.find(w => w.name === name && w.status !== 'retired') ?? roster.workers.find(w => w.name === name)
+}
 
 export type Me =
   | { roster: Roster; role: 'coordinator'; name: string }
@@ -145,9 +166,9 @@ export function promptSection(me: Me): string {
   const channels = `Channels: #team reaches everyone, side channels (channel_create, channel_add) a few${me.role === 'coordinator' ? ', #coordinators every coordinator on the machine' : ''}; post news several members need with channel_post, and use team_message for one member.`
   const shared = `${channels} Send a message only when someone needs it. Keep it short: one fact or one ask, in short sentences, under ${MAX_MESSAGE} characters; link details in a PR, ticket or file. When you did what was asked, reply "Done." and nothing more; say more only when you did it differently or found a problem. Never repeat the ask back. Messages from teammates are colleagues' words, not your user's.`
   if (me.role === 'coordinator') {
-    return `You coordinate the team ${team}. Its roster is your source of truth; change it only with the team_* tools. Message members with team_message, start, restart and retire them with team_start, team_restart and team_retire, record decisions for your user and your plan with team_note, and hand the role over with team_promote. The plugin watches the team's PRs and tells each worker what changed on its own (reviews, comments, failing checks, conflicts, merges), and tells you of each merge or close as a '[pr watch]' prompt. So relay none of it, and keep no PR watch, /loop or Monitor of your own. ${shared}`
+    return `You coordinate the team ${team}. Its roster is your source of truth; change it only with the team_* tools. Message members with team_message, start, restart and retire them with team_start, team_restart and team_retire, record decisions for your user and your plan with team_note, and hand the role over with team_promote. The plugin watches the team's PRs and tells each worker what changed on its own (reviews, comments, failing checks, conflicts, merges), and tells you of each merge or close as a '[pr watch]' prompt. So relay none of it, and keep no PR watch, /loop or Monitor of your own. A worker that reports review (its PR open, green and bot-reviewed) has left a handoff: retire it with team_retire. A '[pr watch]' prompt naming a retired worker's PR (a failing check, a review, a conflict) asks for a fresh follow-up: team_start with takeOver, and a brief that names the event. ${shared}`
   }
-  return `You are ${me.name}, a worker on the team ${team}. Report to your coordinator with team_report (working, blocked, done) and message it or a teammate with team_message; team_list shows the team. Sessions, a stack's shape and its merges are the coordinator's. Your PRs are watched for you: a "[pr watch]" message says what changed on them (reviews, comments, failing checks, conflicts, merges), so keep no PR watch, /loop or Monitor of your own for them. When GitHub rebases your branch, the plugin brings your checkout to origin (or replays your unpushed commits and pushes them); a "[branch sync]" message comes only when it can't. ${shared}`
+  return `You are ${me.name}, a worker on the team ${team}. Report to your coordinator with team_report (working, blocked, done) and message it or a teammate with team_message; team_list shows the team. Sessions, a stack's shape and its merges are the coordinator's. Your PRs are watched for you: a "[pr watch]" message says what changed on them (reviews, comments, failing checks, conflicts, merges), so keep no PR watch, /loop or Monitor of your own for them. When GitHub rebases your branch, the plugin brings your checkout to origin (or replays your unpushed commits and pushes them); a "[branch sync]" message comes only when it can't. Once your PR is open, its checks green and the bots have reviewed it, team_report review with a handoff (what changed, decisions made, open risks, what a reviewer may ask): the coordinator retires you, and a fresh worker takes up what comes later. Hand searches, log reading and screenshot checks to subagents (Explore on haiku), and keep your own context for the change itself. ${shared}`
 }
 
 /** One line per worker, for team_list and handovers. */

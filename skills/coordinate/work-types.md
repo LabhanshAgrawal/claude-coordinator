@@ -17,7 +17,8 @@ The skills named below are the ones a worker runs. Use your setup's own: an impl
 - **Unit**: one issue that ships code and can merge on its own.
 - **Worker runs**: the implement skill, which takes it to a green PR in its own worktree.
 - **Mode**: AFK, until a PR comment needs a human decision.
-- **Done**: the PR is merged (the worker's own PR watch handles CI and review comments until then).
+- **Model**: your choice, stated in the brief: `sonnet` for mechanical work, `opus` where it needs design judgment; `medium` effort.
+- **Done**: the PR is merged. The worker leaves once its PR is open, green and bot-reviewed, with a handoff (`team_report` review); a follow-up worker takes up each later review comment, failing check or conflict.
 - **Coordinator**: before starting, check pairs of issues for shared files (registries, configs, lockfiles, generated code). Two issues that would edit the same lines are coupled: stack them ([stacks.md](stacks.md)) or run them one after the other.
 
 ## Dependent tickets
